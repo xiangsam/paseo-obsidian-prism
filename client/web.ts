@@ -201,6 +201,10 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const stopGlow = isDark ? "rgba(192, 96, 92, 0.42)" : "rgba(184, 71, 66, 0.28)";
   const shimmerBase = isDark ? "rgba(196, 202, 218, 0.50)" : "rgba(75, 91, 115, 0.54)";
   const shimmerPeak = isDark ? "rgba(255, 255, 255, 0.96)" : "rgba(15, 23, 42, 0.96)";
+  const monogramFg = isDark ? "#D2DAEA" : "#334155";
+  const monogramBg = isDark
+    ? "linear-gradient(155deg, rgba(255, 255, 255, 0.095), rgba(255, 255, 255, 0.035))"
+    : "linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(15, 23, 42, 0.055))";
 
   return `
 html[data-obsidian-prism="${preset.id}"] {
@@ -234,6 +238,8 @@ html[data-obsidian-prism="${preset.id}"] {
   --op-stop-glow: ${stopGlow};
   --op-shimmer-base: ${shimmerBase};
   --op-shimmer-peak: ${shimmerPeak};
+  --op-monogram-fg: ${monogramFg};
+  --op-monogram-bg: ${monogramBg};
   --op-bar-grad: ${barGradient};
   --op-bar-glow: ${barGlow};
   --op-shadow: ${shadow};
@@ -609,6 +615,118 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="left-sidebar-resiz
   box-shadow: 0 0 10px var(--op-accent-24);
 }
 
+/* 4.5. Left sidebar project hierarchy, sculpted monogram tiles & vertical tree guide */
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-project-list"] [role="group"] {
+  padding-bottom: 10px !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-project-list"] [role="group"] + [role="group"] {
+  position: relative;
+  padding-top: 8px !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-project-list"] [role="group"] + [role="group"]::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--op-hairline-subtle) 22%,
+    var(--op-hairline-subtle) 78%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-row-"] {
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+  margin-bottom: 2px !important;
+  border-radius: 8px !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-row-"] [dir="auto"] {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.015em;
+  opacity: 0.80;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-row-"]:hover [dir="auto"] {
+  opacity: 1;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"] {
+  background-color: transparent !important;
+  background-image: var(--op-monogram-bg) !important;
+  border: 1px solid var(--op-pill-ring) !important;
+  border-radius: 5px !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 1px 3px -1px var(--op-pill-shadow) !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"] > div {
+  color: var(--op-monogram-fg) !important;
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  opacity: 0.92 !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-row-"]:hover [data-op-project-monogram="1"] {
+  border-color: var(--op-accent-38) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 0 8px -2px var(--op-accent-38) !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace-list-"] {
+  position: relative;
+  padding-left: 14px !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace-list-"]::before {
+  content: "";
+  position: absolute;
+  left: 15.5px;
+  top: 2px;
+  bottom: 8px;
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    var(--op-hairline) 0%,
+    var(--op-hairline-subtle) 82%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-new-workspace-row-"] {
+  margin-left: 20px !important;
+  margin-right: 4px !important;
+  margin-top: 2px !important;
+  padding: 5px 10px !important;
+  border-radius: 7px !important;
+  border: 1px dashed var(--op-hairline) !important;
+  opacity: 0.62;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-new-workspace-row-"] [dir="auto"] {
+  font-size: 12px !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-new-workspace-row-"]:hover {
+  opacity: 1;
+  border-color: var(--op-accent-38) !important;
+  background: var(--op-chip-bg) !important;
+  box-shadow: inset 0 1px 0 var(--op-specular);
+}
+
 /* 5. Sculpted composer card, tactile selector capsules & restrained glass stop button */
 html[data-obsidian-prism][data-op-composer="on"] [data-op-composer-card="1"] {
   position: relative !important;
@@ -889,6 +1007,9 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="agent-thinking-selector"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="mode-control"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid^="sidebar-workspace-row-"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid^="sidebar-project-row-"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid^="sidebar-project-new-workspace-row-"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-op-project-monogram="1"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="sidebar-global-new-workspace"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="sidebar-history"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="sidebar-search"],
@@ -1427,6 +1548,30 @@ function tagComposerElementsOnly(ctrl: WebEffectsController): void {
   }
 }
 
+function tagProjectMonograms(): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+  const slots = document.querySelectorAll(
+    '[data-testid="project-icon-only"], [data-testid^="project-status-indicator-"]',
+  );
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (!slot || slot.isConnected === false) continue;
+    const iconBox = slot.firstElementChild;
+    const iconEl = iconBox?.firstElementChild;
+    if (!iconEl || iconEl.tagName?.toUpperCase() !== "DIV") continue;
+    // Only restyle generated fallback letter tiles; never touch custom <img> or <svg> project logos.
+    if (iconEl.querySelector?.("img, svg")) {
+      if (iconEl.getAttribute?.("data-op-project-monogram") === "1") {
+        iconEl.removeAttribute?.("data-op-project-monogram");
+      }
+      continue;
+    }
+    if (iconEl.getAttribute?.("data-op-project-monogram") !== "1") {
+      iconEl.setAttribute?.("data-op-project-monogram", "1");
+    }
+  }
+}
+
 function tagChromeElements(
   ctrl: WebEffectsController,
   incrementalRoots?: readonly MinimalElement[],
@@ -1435,6 +1580,7 @@ function tagChromeElements(
   if (Platform.OS !== "web" || typeof document === "undefined") return;
 
   tagComposerElementsOnly(ctrl);
+  tagProjectMonograms();
 
   if (includeHeaders) {
     tagTopWorkspaceHeaders(ctrl);
@@ -1785,7 +1931,7 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
     current.pendingSeamQueue = [];
 
     const taggedNodes = document.querySelectorAll(
-      "[data-op-composer-card], [data-op-composer-focused], [data-op-stop-circle], [data-op-stop-glyph], [data-op-seam], [data-op-top-header]",
+      "[data-op-composer-card], [data-op-composer-focused], [data-op-stop-circle], [data-op-stop-glyph], [data-op-seam], [data-op-top-header], [data-op-project-monogram]",
     );
     for (let i = 0; i < taggedNodes.length; i++) {
       const node = taggedNodes[i];
@@ -1795,6 +1941,7 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
       node?.removeAttribute?.("data-op-stop-glyph");
       node?.removeAttribute?.("data-op-seam");
       node?.removeAttribute?.("data-op-top-header");
+      node?.removeAttribute?.("data-op-project-monogram");
     }
 
     const existing = document.getElementById(STYLE_ELEMENT_ID) as MinimalStyleElement | null;
