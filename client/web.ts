@@ -201,10 +201,7 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const stopGlow = isDark ? "rgba(192, 96, 92, 0.42)" : "rgba(184, 71, 66, 0.28)";
   const shimmerBase = isDark ? "rgba(196, 202, 218, 0.50)" : "rgba(75, 91, 115, 0.54)";
   const shimmerPeak = isDark ? "rgba(255, 255, 255, 0.96)" : "rgba(15, 23, 42, 0.96)";
-  const monogramFg = isDark ? "#D2DAEA" : "#334155";
-  const monogramBg = isDark
-    ? "linear-gradient(155deg, rgba(255, 255, 255, 0.095), rgba(255, 255, 255, 0.035))"
-    : "linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(15, 23, 42, 0.055))";
+  const monogramFg = isDark ? "rgba(186, 198, 222, 0.72)" : "rgba(71, 85, 105, 0.76)";
 
   return `
 html[data-obsidian-prism="${preset.id}"] {
@@ -239,7 +236,6 @@ html[data-obsidian-prism="${preset.id}"] {
   --op-shimmer-base: ${shimmerBase};
   --op-shimmer-peak: ${shimmerPeak};
   --op-monogram-fg: ${monogramFg};
-  --op-monogram-bg: ${monogramBg};
   --op-bar-grad: ${barGradient};
   --op-bar-glow: ${barGlow};
   --op-shadow: ${shadow};
@@ -661,28 +657,39 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-r
 }
 
 html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"] {
+  position: relative !important;
   background-color: transparent !important;
-  background-image: var(--op-monogram-bg) !important;
-  border: 1px solid var(--op-pill-ring) !important;
-  border-radius: 5px !important;
-  box-shadow:
-    inset 0 1px 0 var(--op-specular-strong),
-    0 1px 3px -1px var(--op-pill-shadow) !important;
+  background-image: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
 html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"] > div {
-  color: var(--op-monogram-fg) !important;
-  font-size: 10px !important;
-  font-weight: 600 !important;
-  letter-spacing: 0 !important;
-  opacity: 0.92 !important;
+  opacity: 0 !important;
+  font-size: 0 !important;
+  color: transparent !important;
 }
 
-html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-row-"]:hover [data-op-project-monogram="1"] {
-  border-color: var(--op-accent-38) !important;
-  box-shadow:
-    inset 0 1px 0 var(--op-specular-strong),
-    0 0 8px -2px var(--op-accent-38) !important;
+html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"]::after {
+  content: "";
+  position: absolute;
+  inset: 0.5px;
+  background-color: var(--op-monogram-fg);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: 15px 15px;
+  mask-size: 15px 15px;
+  pointer-events: none;
+  transition: background-color 140ms ease;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-row-"]:hover [data-op-project-monogram="1"]::after {
+  background-color: var(--op-accent);
 }
 
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace-list-"] {
@@ -1548,27 +1555,30 @@ function tagComposerElementsOnly(ctrl: WebEffectsController): void {
   }
 }
 
+function tagProjectMonogramInSlot(slot: MinimalElement | null | undefined): void {
+  if (!slot || slot.isConnected === false) return;
+  const iconBox = slot.firstElementChild;
+  const iconEl = iconBox?.firstElementChild;
+  if (!iconEl || iconEl.tagName?.toUpperCase() !== "DIV") return;
+  // Only restyle generated fallback letter tiles; never touch custom <img> or <svg> project logos.
+  if (iconEl.querySelector?.("img, svg")) {
+    if (iconEl.getAttribute?.("data-op-project-monogram") === "1") {
+      iconEl.removeAttribute?.("data-op-project-monogram");
+    }
+    return;
+  }
+  if (iconEl.getAttribute?.("data-op-project-monogram") !== "1") {
+    iconEl.setAttribute?.("data-op-project-monogram", "1");
+  }
+}
+
 function tagProjectMonograms(): void {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
   const slots = document.querySelectorAll(
     '[data-testid="project-icon-only"], [data-testid^="project-status-indicator-"]',
   );
   for (let i = 0; i < slots.length; i++) {
-    const slot = slots[i];
-    if (!slot || slot.isConnected === false) continue;
-    const iconBox = slot.firstElementChild;
-    const iconEl = iconBox?.firstElementChild;
-    if (!iconEl || iconEl.tagName?.toUpperCase() !== "DIV") continue;
-    // Only restyle generated fallback letter tiles; never touch custom <img> or <svg> project logos.
-    if (iconEl.querySelector?.("img, svg")) {
-      if (iconEl.getAttribute?.("data-op-project-monogram") === "1") {
-        iconEl.removeAttribute?.("data-op-project-monogram");
-      }
-      continue;
-    }
-    if (iconEl.getAttribute?.("data-op-project-monogram") !== "1") {
-      iconEl.setAttribute?.("data-op-project-monogram", "1");
-    }
+    tagProjectMonogramInSlot(slots[i]);
   }
 }
 
@@ -1666,6 +1676,13 @@ function scheduleTagChromeElements(
           if (addedTestId && SEAM_SKIP_TESTIDS.has(addedTestId)) {
             if (addedTestId === "message-input-root") sawComposer = true;
             continue;
+          }
+          // Tag newly mounted project icon slots synchronously (pre-paint) to prevent 1-frame flash.
+          if (
+            addedTestId === "project-icon-only" ||
+            addedTestId.startsWith("project-status-indicator-")
+          ) {
+            tagProjectMonogramInSlot(added);
           }
           if (ctrl.pendingChromeRoots.size < 256) {
             ctrl.pendingChromeRoots.add(added);
@@ -1830,8 +1847,10 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
     styleEl.id = STYLE_ELEMENT_ID;
     document.head.append(styleEl);
   }
-  if (styleEl.textContent !== nextCss) {
+  const cssChanged = styleEl.textContent !== nextCss;
+  if (cssChanged) {
     styleEl.textContent = nextCss;
+    ctrl.lastSyncKey = null;
   }
 
   if (isFirstInstall) {
