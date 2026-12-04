@@ -412,8 +412,7 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-global-new-workspace"][aria-selected="true"],
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-history"][aria-selected="true"],
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-search"][aria-selected="true"],
-html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"][aria-selected="true"],
-html[data-obsidian-prism][data-op-sidebar="on"] [data-op-nav-selected="1"] {
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"][aria-selected="true"] {
   position: relative;
   background-image: linear-gradient(175deg, var(--op-sheen-top), transparent 64%) !important;
   box-shadow:
@@ -424,8 +423,7 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-op-nav-selected="1"] {
 
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace-row-"][aria-selected="true"]::before,
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-history"][aria-selected="true"]::before,
-html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"][aria-selected="true"]::before,
-html[data-obsidian-prism][data-op-sidebar="on"] [data-op-nav-selected="1"]::before {
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"][aria-selected="true"]::before {
   content: "";
   position: absolute;
   left: 2px;
@@ -744,7 +742,6 @@ let focusedComposerCard: MinimalElement | null = null;
 const taggedComposerCards = new Set<MinimalElement>();
 const taggedTopHeaders = new Set<MinimalElement>();
 const taggedSeams = new Set<MinimalElement>();
-const taggedNavSelected = new Set<MinimalElement>();
 const taggedStopCircles = new Set<MinimalElement>();
 const taggedStopGlyphs = new Set<MinimalElement>();
 let activePresetId: ObsidianPrismThemeId | null = null;
@@ -1006,27 +1003,6 @@ function tagChromeElements(): void {
       }
     }
   }
-
-  // 5. Settings sidebar selected row pill + prism bar (matching main left sidebar)
-  const seenNav = new Set<MinimalElement>();
-  const selectedRows = document.querySelectorAll(
-    '[data-testid^="settings-"] [aria-selected="true"], [data-testid^="settings-"][aria-selected="true"], [role="navigation"] [aria-selected="true"]',
-  );
-  for (let i = 0; i < selectedRows.length; i++) {
-    const row = selectedRows[i];
-    if (!row || row.closest?.('[data-testid="workspace-tabs-row"]')) continue;
-    seenNav.add(row);
-    if (!taggedNavSelected.has(row)) {
-      row.setAttribute?.("data-op-nav-selected", "1");
-      taggedNavSelected.add(row);
-    }
-  }
-  for (const prev of Array.from(taggedNavSelected)) {
-    if (!seenNav.has(prev)) {
-      prev.removeAttribute?.("data-op-nav-selected");
-      taggedNavSelected.delete(prev);
-    }
-  }
 }
 
 function scheduleTagChromeElements(): void {
@@ -1216,7 +1192,6 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
       taggedStopCircles.clear();
       taggedStopGlyphs.clear();
       taggedSeams.clear();
-      taggedNavSelected.clear();
       taggedTopHeaders.clear();
       return;
     }
@@ -1238,10 +1213,6 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
       seam.removeAttribute?.("data-op-seam");
     }
     taggedSeams.clear();
-    for (const nav of taggedNavSelected) {
-      nav.removeAttribute?.("data-op-nav-selected");
-    }
-    taggedNavSelected.clear();
     for (const header of taggedTopHeaders) {
       header.removeAttribute?.("data-op-top-header");
     }
