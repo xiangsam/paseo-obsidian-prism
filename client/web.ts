@@ -506,6 +506,26 @@ html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"]
   border-color: var(--op-border-hover) !important;
 }
 
+/* Fix Chromium/WebKit CJK line-break stall between consecutive inline <code> spans (enrm sets unicode-bidi: embed) */
+html[data-obsidian-prism] [data-testid="assistant-message"] .enrm-text,
+html[data-obsidian-prism] [data-testid="assistant-message"] li,
+html[data-obsidian-prism] [data-testid="assistant-message"] p {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+html[data-obsidian-prism] [data-testid="assistant-message"] code {
+  unicode-bidi: normal !important;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+html[data-obsidian-prism] [data-paseo-markdown-tag="pre"] code {
+  overflow-wrap: normal;
+}
+
 html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] code {
   border: 1px solid var(--op-chip-border);
   border-radius: 5px;
