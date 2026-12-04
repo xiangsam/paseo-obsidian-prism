@@ -167,12 +167,24 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const borderHover = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.22)";
   const hairline = isDark ? "rgba(218, 228, 255, 0.085)" : "rgba(15, 23, 42, 0.095)";
   const hairlineSubtle = isDark ? "rgba(218, 228, 255, 0.055)" : "rgba(15, 23, 42, 0.065)";
-  const stopBg = isDark ? "rgba(214, 108, 102, 0.14)" : "rgba(196, 74, 74, 0.10)";
-  const stopHover = isDark ? "rgba(214, 108, 102, 0.24)" : "rgba(196, 74, 74, 0.17)";
-  const stopBorder = isDark ? "rgba(214, 108, 102, 0.32)" : "rgba(196, 74, 74, 0.28)";
-  const stopBorderHover = isDark ? "rgba(232, 128, 122, 0.52)" : "rgba(196, 74, 74, 0.48)";
-  const stopFg = isDark ? "#E4948E" : "#B84742";
-  const stopGlow = isDark ? "rgba(214, 108, 102, 0.36)" : "rgba(196, 74, 74, 0.24)";
+  const stopBg = isDark
+    ? preset.id === "obsidian-warm"
+      ? "linear-gradient(180deg, #BA6254, #9E4E42)"
+      : "linear-gradient(180deg, #C0605C, #A44B48)"
+    : preset.id === "obsidian-alabaster"
+      ? "linear-gradient(180deg, #C25347, #AA4338)"
+      : "linear-gradient(180deg, #CF5A55, #B84742)";
+  const stopHover = isDark
+    ? preset.id === "obsidian-warm"
+      ? "linear-gradient(180deg, #C96E60, #AD584B)"
+      : "linear-gradient(180deg, #CE6C68, #B25552)"
+    : preset.id === "obsidian-alabaster"
+      ? "linear-gradient(180deg, #CE5E52, #B64D42)"
+      : "linear-gradient(180deg, #DA6560, #C3514C)";
+  const stopBorder = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.10)";
+  const stopBorderHover = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(15, 23, 42, 0.16)";
+  const stopFg = isDark ? "#F5EAEA" : "#FFFBF8";
+  const stopGlow = isDark ? "rgba(192, 96, 92, 0.42)" : "rgba(184, 71, 66, 0.28)";
 
   return `
 html[data-obsidian-prism="${preset.id}"] {
@@ -495,11 +507,9 @@ html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-parent-a
 html[data-obsidian-prism][data-op-composer="on"] [data-op-stop-circle="1"] {
   background: var(--op-stop-bg) !important;
   border: 1px solid var(--op-stop-border) !important;
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
   box-shadow:
-    inset 0 1px 0 var(--op-specular),
-    0 2px 10px -4px rgba(0, 0, 0, 0.42) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 2px 10px -4px rgba(0, 0, 0, 0.48) !important;
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-op-stop-circle="1"]:hover,
@@ -507,7 +517,7 @@ html[data-obsidian-prism][data-op-composer="on"] button:hover [data-op-stop-circ
   background: var(--op-stop-hover) !important;
   border-color: var(--op-stop-border-hover) !important;
   box-shadow:
-    inset 0 1px 0 var(--op-specular-strong),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
     0 0 14px -4px var(--op-stop-glow) !important;
 }
 
