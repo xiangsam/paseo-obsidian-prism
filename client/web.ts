@@ -404,16 +404,153 @@ html[data-obsidian-prism][data-op-dividers="on"] [data-testid="workspace-tabs-ro
   border-image-slice: 1 !important;
 }
 
-/* 3. Frosted glass overlays & popovers */
+/* 3. Frosted glass overlays, popovers & floating navigation controls */
 html[data-obsidian-prism][data-op-glass="on"] [role="dialog"],
 html[data-obsidian-prism][data-op-glass="on"] [role="menu"],
 html[data-obsidian-prism][data-op-glass="on"] [role="listbox"],
 html[data-obsidian-prism][data-op-glass="on"] [data-testid="combobox-desktop-container"],
 html[data-obsidian-prism][data-op-glass="on"] [data-testid="composer-autocomplete-popover"],
-html[data-obsidian-prism][data-op-glass="on"] [data-testid="command-center-panel"] {
+html[data-obsidian-prism][data-op-glass="on"] [data-testid="command-center-panel"],
+html[data-obsidian-prism][data-op-glass="on"] [data-testid="chat-outline-preview"] {
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   box-shadow: inset 0 1px 0 var(--op-specular), var(--op-shadow);
+}
+
+html[data-obsidian-prism][data-op-glass="on"] [data-testid="scroll-to-bottom-button"] {
+  backdrop-filter: blur(16px) saturate(155%);
+  -webkit-backdrop-filter: blur(16px) saturate(155%);
+  border: 1px solid var(--op-chip-border) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 8px 22px -6px var(--op-pill-shadow) !important;
+}
+
+html[data-obsidian-prism][data-op-glass="on"] [data-testid="scroll-to-bottom-button"]:hover {
+  border-color: var(--op-accent-38) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 0 14px -4px var(--op-accent-38),
+    0 8px 22px -6px var(--op-pill-shadow) !important;
+}
+
+html[data-obsidian-prism][data-op-glass="on"] [data-testid="scroll-to-bottom-button"]:active {
+  transform: scale(0.93);
+}
+
+/* 3.5. Workspace top tabs & left turn navigation rail */
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="workspace-tabs-row"] [data-testid^="workspace-tab-"] {
+  position: relative;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="workspace-tabs-row"] [data-testid^="workspace-tab-"]:not([aria-selected="true"]):hover {
+  box-shadow: inset 0 1px 0 var(--op-specular);
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="workspace-tabs-row"] [data-testid^="workspace-tab-"][aria-selected="true"] {
+  background-image: linear-gradient(180deg, var(--op-sheen-top), transparent 68%);
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    inset 0 0 0 1px var(--op-pill-ring);
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="workspace-tabs-row"] [data-testid^="workspace-tab-"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--op-p0) 22%,
+    var(--op-p1) 50%,
+    var(--op-p2) 78%,
+    transparent 100%
+  );
+  box-shadow: 0 0 8px var(--op-accent-38);
+  pointer-events: none;
+  z-index: 3;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="chat-outline-rail"] [data-testid^="chat-outline-tick-"][aria-selected="true"] > div {
+  background: var(--op-bar-grad) !important;
+  box-shadow: 0 0 8px var(--op-accent-55) !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="chat-outline-rail"] [data-testid^="chat-outline-tick-"]:not([aria-selected="true"]):hover > div {
+  background-color: var(--op-accent-55) !important;
+}
+
+/* 3.6. Conversation surfaces: user bubble, smoked code blocks, markdown & timeline cards */
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="user-message"] > div > div:not([role="button"]):not([data-testid="user-message-trailing-row"]) {
+  border: 1px solid var(--op-pill-ring);
+  background-image: linear-gradient(176deg, var(--op-sheen-top), transparent 58%);
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 4px 16px -8px var(--op-pill-shadow);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"] {
+  border: 1px solid var(--op-chip-border) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular),
+    0 6px 20px -10px var(--op-pill-shadow);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"]:hover {
+  border-color: var(--op-border-hover) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] code {
+  border: 1px solid var(--op-chip-border);
+  border-radius: 5px;
+  box-shadow: inset 0 1px 0 var(--op-specular);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"] code {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] blockquote {
+  border-left-color: var(--op-accent-55) !important;
+  border-radius: 0 8px 8px 0;
+  background-image: linear-gradient(90deg, var(--op-chip-bg), transparent 76%);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] table {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--op-chip-border);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 var(--op-specular);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] table thead tr {
+  background: var(--op-chip-bg);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] table th,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] table td {
+  border-color: var(--op-hairline) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] table tbody tr:hover {
+  background: var(--op-chip-bg);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="timeline-plan-card"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="permission-plan-card"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="provider-switch-marker-details"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="tool-call-group-sheet"] {
+  box-shadow:
+    inset 0 1px 0 var(--op-specular),
+    0 6px 20px -10px var(--op-pill-shadow);
 }
 
 /* 4. Left sidebar glass pills, glowing prism indicator bar & sash glow */
@@ -642,8 +779,8 @@ html[data-obsidian-prism][data-op-hidden="1"]::before,
 html[data-obsidian-prism][data-op-hidden="1"]::after,
 html[data-obsidian-prism][data-op-hidden="1"] [data-op-composer-focused="1"]::before,
 html[data-obsidian-prism][data-op-hidden="1"] [data-op-composer-focused="1"]::after,
-html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-label"],
-html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-preview"] {
+html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-line"],
+html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-label"] {
   animation-play-state: paused !important;
 }
 
@@ -708,10 +845,10 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
   font-feature-settings: "calt" 1, "liga" 1;
 }
 
-/* 8. Streaming thinking row left-to-right white highlight shimmer */
+/* 8. Streaming thinking row unified left-to-right white highlight shimmer */
 @media (prefers-reduced-motion: no-preference) {
-  html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-label"],
-  html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-preview"] {
+  html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-line"],
+  html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-label"] {
     opacity: 1 !important;
     background-image: linear-gradient(
       90deg,
@@ -729,6 +866,12 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
     animation: op-shimmer-sweep 1.85s linear infinite;
   }
 
+  html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-line"] * {
+    opacity: 1 !important;
+    -webkit-text-fill-color: transparent !important;
+    color: transparent !important;
+  }
+
   html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] svg {
     filter: drop-shadow(0 0 5px var(--op-accent-55));
   }
@@ -740,6 +883,8 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
   html[data-obsidian-prism][data-op-motion="on"] [role="option"],
   html[data-obsidian-prism][data-op-motion="on"] [data-op-composer-card="1"],
   html[data-obsidian-prism][data-op-motion="on"] [data-op-stop-circle="1"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="scroll-to-bottom-button"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="workspace-tabs-row"] [data-testid^="workspace-tab-"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="combined-model-selector"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="agent-thinking-selector"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="mode-control"],

@@ -199,11 +199,22 @@ function PrismThinkingInner({
         opacity: isStreaming ? 0.92 : 0.82,
         flexShrink: 0,
       },
-      preview: {
+      line: {
         flex: 1,
         minWidth: 0,
+        fontSize: 13,
+        color: theme.colors.foregroundMuted,
+      },
+      labelInline: {
+        color: isStreaming ? theme.colors.foreground : theme.colors.foregroundMuted,
+        fontSize: 13,
+        fontWeight: "500" as const,
+        opacity: isStreaming ? 0.92 : 0.82,
+      },
+      previewInline: {
         color: theme.colors.foregroundMuted,
         fontSize: 13,
+        fontWeight: "400" as const,
         opacity: isStreaming ? 0.84 : 0.56,
       },
       bodyWrap: {
@@ -250,19 +261,25 @@ function PrismThinkingInner({
             color={isStreaming ? theme.colors.accent : theme.colors.foregroundMuted}
           />
         )}
-        <Text testID="op-thinking-label" style={styles.label}>
-          {isStreaming ? t("thinkingStreaming") : t("thinkingDone")}
-        </Text>
-        {preview.length > 0 && !expanded ? (
+        {expanded ? (
+          <Text testID="op-thinking-label" style={styles.label}>
+            {isStreaming ? t("thinkingStreaming") : t("thinkingDone")}
+          </Text>
+        ) : (
           <Text
-            testID="op-thinking-preview"
+            testID="op-thinking-line"
             numberOfLines={1}
             ellipsizeMode="tail"
-            style={styles.preview}
+            style={styles.line}
           >
-            {preview}
+            <Text style={styles.labelInline}>
+              {isStreaming ? t("thinkingStreaming") : t("thinkingDone")}
+            </Text>
+            {preview.length > 0 ? (
+              <Text style={styles.previewInline}>{`  ${preview}`}</Text>
+            ) : null}
           </Text>
-        ) : null}
+        )}
       </Pressable>
 
       {expanded ? (
