@@ -70,6 +70,11 @@ interface MinimalDocument {
   removeEventListener(type: string, cb: (event: MinimalFocusEvent) => void, capture?: boolean): void;
 }
 
+interface MinimalMutationRecord {
+  target: MinimalElement | null;
+  addedNodes?: ArrayLike<MinimalElement>;
+}
+
 interface MinimalMutationObserver {
   observe(
     target: MinimalElement,
@@ -91,7 +96,9 @@ interface MinimalMediaQueryList {
 
 declare const document: MinimalDocument | undefined;
 declare const getComputedStyle: ((el: MinimalElement) => MinimalComputedStyle) | undefined;
-declare const MutationObserver: (new (cb: () => void) => MinimalMutationObserver) | undefined;
+declare const MutationObserver:
+  | (new (cb: (records: readonly MinimalMutationRecord[]) => void) => MinimalMutationObserver)
+  | undefined;
 declare const matchMedia: ((query: string) => MinimalMediaQueryList) | undefined;
 declare const requestAnimationFrame: ((cb: () => void) => number) | undefined;
 declare const cancelAnimationFrame: ((id: number) => void) | undefined;
@@ -789,6 +796,7 @@ const taggedTopHeaders = new Set<MinimalElement>();
 const taggedSeams = new Set<MinimalElement>();
 const taggedStopCircles = new Set<MinimalElement>();
 const taggedStopGlyphs = new Set<MinimalElement>();
+let checkedSeamNodes = new WeakSet<MinimalElement>();
 let activePresetId: ObsidianPrismThemeId | null = null;
 let installed = false;
 
@@ -896,13 +904,16 @@ function colorsClose(a: [number, number, number], b: [number, number, number]): 
   );
 }
 
+const SEAM_SKIP_ANCESTOR =
+  'pre, code, table, .xterm, [data-paseo-markdown-tag="pre"], [data-testid="message-input-root"], [data-testid="assistant-message"], [data-testid="user-message"], [data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="op-thinking-streaming"], [data-testid="op-thinking-done"], .enrm-text';
+
 function classifySingleBorderSeam(
   el: MinimalElement,
   themeBorderRgb: [number, number, number],
 ): "t" | "b" | "l" | "r" | null {
   if (typeof getComputedStyle !== "function") return null;
   if (el.getAttribute?.("data-op-top-header") === "1") return null;
-  if (el.closest?.('pre, code, table, .xterm, [data-paseo-markdown-tag="pre"], [data-testid="message-input-root"]')) {
+  if (el.closest?.(SEAM_SKIP_ANCESTOR)) {
     return null;
   }
 
@@ -948,7 +959,40 @@ function classifySingleBorderSeam(
   return only.key;
 }
 
-function tagChromeElements(): void {
+function collectSeamCandidatesInSubtree(
+  root: MinimalElement,
+  out: MinimalElement[],
+  depth = 0,
+): void {
+  if (depth > 8) return;
+  const tag = root.tagName?.toUpperCase();
+  if (tag !== "DIV") return;
+  const testId = root.getAttribute?.("data-testid") ?? "";
+  if (
+    testId === "message-input-root" ||
+    testId === "assistant-message" ||
+    testId === "user-message" ||
+    testId === "tool-call-group" ||
+    testId === "tool-call-badge" ||
+    testId === "op-thinking-streaming" ||
+    testId === "op-thinking-done"
+  ) {
+    return;
+  }
+  if (!checkedSeamNodes.has(root)) {
+    checkedSeamNodes.add(root);
+    out.push(root);
+  }
+  let child = root.firstElementChild;
+  let guard = 0;
+  while (child && guard < 48) {
+    collectSeamCandidatesInSubtree(child, out, depth + 1);
+    child = child.nextElementSibling ?? null;
+    guard++;
+  }
+}
+
+function tagComposerElementsOnly(): void {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
 
   // 1. Composer cards
@@ -1005,6 +1049,12 @@ function tagChromeElements(): void {
       taggedStopGlyphs.delete(prev);
     }
   }
+}
+
+function tagChromeElements(incrementalRoots?: readonly MinimalElement[]): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+
+  tagComposerElementsOnly();
 
   // 3. Top workspace header directly preceding the tab rail inside each workspace pane
   const tabRows = document.querySelectorAll('[data-testid="workspace-tabs-row"]');
@@ -1024,38 +1074,92 @@ function tagChromeElements(): void {
     }
   }
 
-  // 4. Universal feathered seams across left sidebar, settings sidebar, and right explorer/changes sidebar
+  // 4. Incremental, read/write-separated feathered seam tagging (avoids scanning chat timeline nodes)
   const activePreset = OBSIDIAN_PRISM_PRESETS.find((p) => p.id === activePresetId);
   const themeBorderRgb = activePreset ? parseRgbChannels(activePreset.colors.border) : null;
-  if (themeBorderRgb && currentSettings.softDividers) {
-    const divs = document.querySelectorAll("div");
-    const seenSeams = new Set<MinimalElement>();
-    for (let i = 0; i < divs.length; i++) {
-      const div = divs[i];
-      if (!div) continue;
-      const seam = classifySingleBorderSeam(div, themeBorderRgb);
-      if (!seam) continue;
-      seenSeams.add(div);
-      if (div.getAttribute?.("data-op-seam") !== seam) {
-        div.setAttribute?.("data-op-seam", seam);
-      }
-      taggedSeams.add(div);
+  if (!themeBorderRgb || !currentSettings.softDividers) return;
+
+  const candidates: MinimalElement[] = [];
+  if (incrementalRoots && incrementalRoots.length > 0) {
+    for (const root of incrementalRoots) {
+      collectSeamCandidatesInSubtree(root, candidates);
     }
-    for (const prev of Array.from(taggedSeams)) {
-      if (!seenSeams.has(prev)) {
-        prev.removeAttribute?.("data-op-seam");
-        taggedSeams.delete(prev);
-      }
+  } else {
+    const appRoot =
+      (document.getElementById("root") as MinimalElement | null) ?? document.body;
+    if (appRoot) {
+      collectSeamCandidatesInSubtree(appRoot, candidates);
     }
+  }
+
+  if (candidates.length === 0) return;
+
+  // Read phase: classify all candidate nodes before writing any attributes
+  const toApply: Array<{ el: MinimalElement; seam: "t" | "b" | "l" | "r" }> = [];
+  for (const div of candidates) {
+    const seam = classifySingleBorderSeam(div, themeBorderRgb);
+    if (seam) {
+      toApply.push({ el: div, seam });
+    }
+  }
+
+  // Write phase: batch DOM attribute mutations
+  for (const { el, seam } of toApply) {
+    if (el.getAttribute?.("data-op-seam") !== seam) {
+      el.setAttribute?.("data-op-seam", seam);
+    }
+    taggedSeams.add(el);
   }
 }
 
-function scheduleTagChromeElements(): void {
+let pendingChromeRoots: MinimalElement[] = [];
+let pendingComposerOnly = false;
+
+function scheduleTagChromeElements(records?: readonly MinimalMutationRecord[]): void {
+  if (records && records.length > 0) {
+    let sawComposer = false;
+    let sawChrome = false;
+    for (const rec of records) {
+      const target = rec.target;
+      if (!target || typeof target.closest !== "function") continue;
+      // Ignore high-churn mutations inside message bodies / timelines completely
+      if (target.closest(SEAM_SKIP_ANCESTOR)) {
+        if (target.closest('[data-testid="message-input-root"]')) {
+          sawComposer = true;
+        }
+        continue;
+      }
+      if (rec.addedNodes && rec.addedNodes.length > 0) {
+        for (let i = 0; i < rec.addedNodes.length; i++) {
+          const added = rec.addedNodes[i];
+          if (added && added.tagName?.toUpperCase() === "DIV") {
+            pendingChromeRoots.push(added);
+            sawChrome = true;
+          }
+        }
+      }
+    }
+    if (!sawChrome && !sawComposer) return;
+    if (!sawChrome && sawComposer) {
+      pendingComposerOnly = true;
+    }
+  }
+
   if (chromeTagTimer !== null || typeof setTimeout !== "function") return;
   chromeTagTimer = setTimeout(() => {
     chromeTagTimer = null;
-    tagChromeElements();
-  }, 120);
+    const roots = pendingChromeRoots;
+    const composerOnly = pendingComposerOnly && roots.length === 0;
+    pendingChromeRoots = [];
+    pendingComposerOnly = false;
+    if (composerOnly) {
+      tagComposerElementsOnly();
+    } else if (roots.length > 0) {
+      tagChromeElements(roots);
+    } else {
+      tagChromeElements();
+    }
+  }, 140);
 }
 
 function setFocusedComposerCard(next: MinimalElement | null): void {
@@ -1113,10 +1217,14 @@ function syncDocumentAttributes(): void {
   }
 
   const detected = detectActiveObsidianPreset();
+  const presetChanged = detected !== activePresetId;
   activePresetId = detected;
   if (!detected) {
     clearRootAttributes(root);
     return;
+  }
+  if (presetChanged) {
+    checkedSeamNodes = new WeakSet<MinimalElement>();
   }
 
   root.dataset.obsidianPrism = detected;
@@ -1185,7 +1293,7 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
         attributeFilter: ["class", "style"],
       });
       bodyObserver?.disconnect();
-      const bObs = new MutationObserver(() => scheduleTagChromeElements());
+      const bObs = new MutationObserver((records) => scheduleTagChromeElements(records));
       bObs.observe(document.body, { childList: true, subtree: true });
       bodyObserver = bObs;
     }
@@ -1228,6 +1336,9 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
       clearTimeout(chromeTagTimer);
       chromeTagTimer = null;
     }
+    pendingChromeRoots = [];
+    pendingComposerOnly = false;
+    checkedSeamNodes = new WeakSet<MinimalElement>();
 
     // Multi-host protection: only remove shared window styles and tags when the last host unloads.
     const remaining = decrementWindowRefCount(document.documentElement);
