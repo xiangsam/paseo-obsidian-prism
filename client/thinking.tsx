@@ -279,7 +279,7 @@ function PrismThinkingInner({
   );
 }
 
-export const PrismThinking = memo(
+const PrismThinkingMemo = memo(
   PrismThinkingInner,
   (prev, next) =>
     prev.item.data.text === next.item.data.text &&
@@ -287,3 +287,9 @@ export const PrismThinking = memo(
     prev.theme === next.theme &&
     prev.layout.compact === next.layout.compact,
 );
+
+// Export a plain function component so Paseo's typeof Component === "function"
+// renderer validation accepts it while preserving React.memo bailout inside.
+export function PrismThinking(props: PluginTimelineItemProps<PrismThinkingData>) {
+  return <PrismThinkingMemo {...props} />;
+}
