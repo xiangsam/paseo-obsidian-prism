@@ -185,6 +185,8 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const stopBorderHover = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(15, 23, 42, 0.16)";
   const stopFg = isDark ? "#F5EAEA" : "#FFFBF8";
   const stopGlow = isDark ? "rgba(192, 96, 92, 0.42)" : "rgba(184, 71, 66, 0.28)";
+  const shimmerBase = isDark ? "rgba(196, 202, 218, 0.50)" : "rgba(75, 91, 115, 0.54)";
+  const shimmerPeak = isDark ? "rgba(255, 255, 255, 0.96)" : "rgba(15, 23, 42, 0.96)";
 
   return `
 html[data-obsidian-prism="${preset.id}"] {
@@ -216,6 +218,8 @@ html[data-obsidian-prism="${preset.id}"] {
   --op-stop-border-hover: ${stopBorderHover};
   --op-stop-fg: ${stopFg};
   --op-stop-glow: ${stopGlow};
+  --op-shimmer-base: ${shimmerBase};
+  --op-shimmer-peak: ${shimmerPeak};
   --op-bar-grad: ${barGradient};
   --op-bar-glow: ${barGlow};
   --op-shadow: ${shadow};
@@ -243,6 +247,11 @@ function buildWebEffectsCss(): string {
 @keyframes op-ribbon-flow {
   0% { background-position: 0% 50%; }
   100% { background-position: 200% 50%; }
+}
+
+@keyframes op-shimmer-sweep {
+  0% { background-position: 115% 50%; }
+  100% { background-position: -15% 50%; }
 }
 
 @keyframes op-aura-breathe {
@@ -681,7 +690,33 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
   font-feature-settings: "calt" 1, "liga" 1;
 }
 
-/* 8. Smooth micro-transitions */
+/* 8. Streaming thinking row left-to-right white highlight shimmer */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-label"],
+  html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-preview"] {
+    opacity: 1 !important;
+    background-image: linear-gradient(
+      90deg,
+      var(--op-shimmer-base) 0%,
+      var(--op-shimmer-base) 38%,
+      var(--op-shimmer-peak) 50%,
+      var(--op-shimmer-base) 62%,
+      var(--op-shimmer-base) 100%
+    );
+    background-size: 260% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent !important;
+    animation: op-shimmer-sweep 1.85s linear infinite;
+  }
+
+  html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] svg {
+    filter: drop-shadow(0 0 5px var(--op-accent-55));
+  }
+}
+
+/* 9. Smooth micro-transitions */
 @media (prefers-reduced-motion: no-preference) {
   html[data-obsidian-prism][data-op-motion="on"] button,
   html[data-obsidian-prism][data-op-motion="on"] [role="button"],
