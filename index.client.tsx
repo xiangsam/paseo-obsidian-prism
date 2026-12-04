@@ -1,0 +1,120 @@
+import { settingsRpc } from "@getpaseo/plugin";
+import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { ObsidianPrismSettingsScreen } from "./client/settings-screen";
+import {
+  PRISM_THINKING_KIND,
+  PrismThinking,
+  isCompactThinkingEnabled,
+  prismThinkingSchema,
+  setCompactThinkingEnabled,
+} from "./client/thinking";
+import { messages } from "./client/translations";
+import { installPrismWebEffects, updatePrismWebEffects } from "./client/web";
+import {
+  DEFAULT_EFFECTS_SETTINGS,
+  ObsidianPrismEffectsSchema,
+  obsidianPrismEffectsSettings,
+} from "./shared/effects-settings";
+import { OBSIDIAN_PRISM_PRESETS, type ObsidianPrismThemeId } from "./shared/themes";
+
+const THEME_MESSAGE_KEYS: Record<
+  ObsidianPrismThemeId,
+  "themeObsidianPrism" | "themeObsidianWarm" | "themeObsidianCrystal" | "themeObsidianAlabaster"
+> = {
+  "obsidian-prism": "themeObsidianPrism",
+  "obsidian-warm": "themeObsidianWarm",
+  "obsidian-crystal": "themeObsidianCrystal",
+  "obsidian-alabaster": "themeObsidianAlabaster",
+};
+
+export default function contribute(client: PluginClientContext) {
+  const removers: Array<() => void> = [];
+
+  for (const preset of OBSIDIAN_PRISM_PRESETS) {
+    removers.push(
+      client.addTheme({
+        id: preset.id,
+        name: messages.message(THEME_MESSAGE_KEYS[preset.id]),
+        appearance: preset.appearance,
+        colors: preset.colors,
+      }),
+    );
+  }
+
+  removers.push(
+    client.addTimelineTransformer({
+      id: PRISM_THINKING_KIND,
+      query: { itemType: "reasoning" },
+      transform({ item, phase }) {
+        if (!isCompactThinkingEnabled()) return undefined;
+        return {
+          items: [
+            {
+              type: "plugin",
+              kind: PRISM_THINKING_KIND,
+              version: 1,
+              data: { text: item.text, phase },
+            },
+          ],
+        };
+      },
+    }),
+  );
+
+  removers.push(
+    client.addTimelineRenderer({
+      kind: PRISM_THINKING_KIND,
+      version: 1,
+      schema: prismThinkingSchema,
+      Component: PrismThinking,
+    }),
+  );
+
+  removers.push(
+    client.addSettingsScreen({
+      id: "effects",
+      title: messages.message("settingsTitle"),
+      icon: "Sparkles",
+      Component: ObsidianPrismSettingsScreen,
+    }),
+  );
+
+  removers.push(
+    client.addCommandCenterItem({
+      id: "open-effects-settings",
+      title: messages.message("commandOpenSettings"),
+      icon: "Sparkles",
+      context: "global",
+      keywords: ["obsidian", "prism", "theme", "glass", "effects", "thinking"],
+      onSelect({ openSettings }) {
+        openSettings("effects");
+      },
+    }),
+  );
+
+  let disposed = false;
+  setCompactThinkingEnabled(DEFAULT_EFFECTS_SETTINGS.compactThinking);
+  const disposeWebEffects = installPrismWebEffects(DEFAULT_EFFECTS_SETTINGS);
+
+  void client
+    .rpc(settingsRpc(obsidianPrismEffectsSettings.id).read, {})
+    .then((result) => {
+      if (disposed || result.status !== "ready") return;
+      const parsed = ObsidianPrismEffectsSchema.safeParse(result.values);
+      if (parsed.success) {
+        setCompactThinkingEnabled(parsed.data.compactThinking);
+        updatePrismWebEffects(parsed.data);
+      }
+    })
+    .catch(() => {
+      // Keep default effects if host settings are momentarily unavailable.
+    });
+
+  return () => {
+    disposed = true;
+    disposeWebEffects();
+    for (const remove of removers) {
+      remove();
+    }
+  };
+}
