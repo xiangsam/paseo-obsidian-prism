@@ -1,6 +1,6 @@
 import { type PluginTimelineItemProps, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, StreamedText } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import { DEFAULT_EFFECTS_SETTINGS } from "../shared/effects-settings";
@@ -28,26 +28,23 @@ export function setCompactThinkingEnabled(enabled: boolean): void {
 /**
  * Smoothly paces bursty reasoning chunks (for example summarized paragraphs emitted all at once
  * by upstream reasoning models) into a fluid stream while never replaying historical messages.
+ * The interval only depends on `behind` so rapid upstream chunks (<32ms) never reset the timer.
  */
-function useSmoothStreamText(target: string, streaming: boolean): string {
+function useSmoothStreamText(target: string, active: boolean): string {
   const [shownLen, setShownLen] = useState(() => target.length);
   const targetLenRef = useRef(target.length);
   targetLenRef.current = target.length;
 
   useEffect(() => {
-    if (!streaming) {
+    if (!active || target.length < shownLen) {
       setShownLen(target.length);
-      return;
     }
+  }, [active, target.length, shownLen]);
 
-    if (target.length < shownLen) {
-      setShownLen(target.length);
-      return;
-    }
+  const behind = active && shownLen < target.length;
 
-    if (shownLen >= target.length) {
-      return;
-    }
+  useEffect(() => {
+    if (!behind) return;
 
     const timer = setInterval(() => {
       setShownLen((prev) => {
@@ -60,14 +57,14 @@ function useSmoothStreamText(target: string, streaming: boolean): string {
     }, 32);
 
     return () => clearInterval(timer);
-  }, [streaming, target.length, shownLen >= target.length]);
+  }, [behind]);
 
-  return streaming && shownLen < target.length ? target.slice(0, shownLen) : target;
+  return behind ? target.slice(0, shownLen) : target;
 }
 
 function cleanSingleLine(raw: string): string {
   return raw
-    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/```+/g, " ")
     .replace(/[*_`#>~]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -91,23 +88,49 @@ function trimToLatestWindow(text: string, maxChars = 104): string {
   return `… ${slice.trimStart()}`;
 }
 
+function findFirstNonEmptyLine(text: string, maxLineChars = 280): string {
+  let start = 0;
+  const len = text.length;
+  while (start < len) {
+    const nl = text.indexOf("\n", start);
+    const end = nl === -1 ? len : nl;
+    if (end > start) {
+      const cleaned = cleanSingleLine(text.slice(start, Math.min(end, start + maxLineChars)));
+      if (cleaned.length > 0) return cleaned;
+    }
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return "";
+}
+
 /**
- * While streaming, track the latest active sentence/tail so incoming thoughts continuously
- * update on the single-line row instead of freezing on the opening words of a long paragraph.
- * Once complete, show the clean opening line as a calm summary.
+ * O(1)-bounded single-line preview extractor:
+ * - While streaming, inspects only the last ~720 chars to track the latest active sentence/tail.
+ * - Once complete, scans forward with indexOf("\n") for the first non-empty line only.
  */
 function pickSingleLinePreview(text: string, streaming: boolean): string {
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => cleanSingleLine(line))
-    .filter((line) => line.length > 0);
-  if (lines.length === 0) return "";
+  if (!text) return "";
 
   if (!streaming) {
-    return lines[0] ?? "";
+    return findFirstNonEmptyLine(text);
   }
 
-  const latestParagraph = lines[lines.length - 1] ?? "";
+  const tail = text.length > 720 ? text.slice(text.length - 720) : text;
+  let end = tail.length;
+  let latestParagraph = "";
+  while (end > 0) {
+    const nl = tail.lastIndexOf("\n", end - 1);
+    const line = cleanSingleLine(tail.slice(nl + 1, end));
+    if (line.length > 0) {
+      latestParagraph = line;
+      break;
+    }
+    if (nl === -1) break;
+    end = nl;
+  }
+  if (!latestParagraph) return "";
+
   const sentences = splitSentences(latestParagraph);
   if (sentences.length === 0) return "";
 
@@ -120,7 +143,7 @@ function pickSingleLinePreview(text: string, streaming: boolean): string {
   return trimToLatestWindow(active);
 }
 
-export function PrismThinking({
+function PrismThinkingInner({
   item,
   theme,
   layout,
@@ -129,11 +152,18 @@ export function PrismThinking({
   const [expanded, setExpanded] = useState(false);
 
   const isStreaming = item.data.phase === "streaming";
-  const pacedText = useSmoothStreamText(item.data.text, isStreaming);
+  // Only pace text while collapsed & streaming; expanded body streams raw text directly.
+  const pacedPreviewText = useSmoothStreamText(item.data.text, isStreaming && !expanded);
   const preview = useMemo(
-    () => pickSingleLinePreview(pacedText, isStreaming),
-    [pacedText, isStreaming],
+    () => (expanded ? "" : pickSingleLinePreview(pacedPreviewText, isStreaming)),
+    [expanded, pacedPreviewText, isStreaming],
   );
+
+  const toggleExpanded = useCallback(() => {
+    setExpanded((prev) => !prev);
+  }, []);
+
+  const accessibilityState = useMemo(() => ({ expanded }), [expanded]);
 
   const styles = useMemo(
     () => ({
@@ -191,6 +221,14 @@ export function PrismThinking({
     [theme, expanded, isStreaming, layout.compact],
   );
 
+  const headerStyle = useCallback(
+    ({ pressed }: { pressed: boolean }) => [
+      styles.header,
+      pressed ? styles.headerPressed : null,
+    ],
+    [styles.header, styles.headerPressed],
+  );
+
   return (
     <View
       testID={isStreaming ? "op-thinking-streaming" : "op-thinking-done"}
@@ -199,9 +237,9 @@ export function PrismThinking({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t("thinkingExpandA11y")}
-        accessibilityState={{ expanded }}
-        onPress={() => setExpanded((prev) => !prev)}
-        style={({ pressed }) => [styles.header, pressed ? styles.headerPressed : null]}
+        accessibilityState={accessibilityState}
+        onPress={toggleExpanded}
+        style={headerStyle}
       >
         {expanded ? (
           <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
@@ -230,7 +268,7 @@ export function PrismThinking({
       {expanded ? (
         <View style={styles.bodyWrap}>
           <StreamedText
-            text={pacedText}
+            text={item.data.text}
             phase={item.data.phase}
             selectable
             style={styles.body}
@@ -240,3 +278,12 @@ export function PrismThinking({
     </View>
   );
 }
+
+export const PrismThinking = memo(
+  PrismThinkingInner,
+  (prev, next) =>
+    prev.item.data.text === next.item.data.text &&
+    prev.item.data.phase === next.item.data.phase &&
+    prev.theme === next.theme &&
+    prev.layout.compact === next.layout.compact,
+);

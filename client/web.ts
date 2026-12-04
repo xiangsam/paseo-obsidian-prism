@@ -1,8 +1,5 @@
 import { Platform } from "react-native";
-import {
-  DEFAULT_EFFECTS_SETTINGS,
-  type ObsidianPrismEffectsSettings,
-} from "../shared/effects-settings";
+import type { ObsidianPrismEffectsSettings } from "../shared/effects-settings";
 import {
   OBSIDIAN_PRISM_PRESETS,
   type ObsidianPrismPreset,
@@ -25,11 +22,14 @@ interface MinimalElement {
   nextElementSibling: MinimalElement | null;
   parentElement: MinimalElement | null;
   tagName?: string;
+  isConnected?: boolean;
+  childElementCount?: number;
   getAttribute?(name: string): string | null;
   setAttribute?(name: string, value: string): void;
   removeAttribute?(name: string): void;
   closest?(selector: string): MinimalElement | null;
   querySelector?(selector: string): MinimalElement | null;
+  querySelectorAll?(selector: string): ArrayLike<MinimalElement>;
   contains?(other: unknown): boolean;
 }
 
@@ -62,6 +62,7 @@ interface MinimalDocument {
   body: MinimalElement | null;
   head: MinimalElement & { append(node: MinimalStyleElement): void };
   activeElement: MinimalElement | null;
+  hidden?: boolean;
   getElementById(id: string): MinimalStyleElement | MinimalElement | null;
   querySelector(selector: string): MinimalElement | null;
   querySelectorAll(selector: string): ArrayLike<MinimalElement>;
@@ -71,8 +72,10 @@ interface MinimalDocument {
 }
 
 interface MinimalMutationRecord {
+  type?: string;
   target: MinimalElement | null;
   addedNodes?: ArrayLike<MinimalElement>;
+  removedNodes?: ArrayLike<MinimalElement>;
 }
 
 interface MinimalMutationObserver {
@@ -102,6 +105,10 @@ declare const MutationObserver:
 declare const matchMedia: ((query: string) => MinimalMediaQueryList) | undefined;
 declare const requestAnimationFrame: ((cb: () => void) => number) | undefined;
 declare const cancelAnimationFrame: ((id: number) => void) | undefined;
+declare const requestIdleCallback:
+  | ((cb: () => void, options?: { timeout?: number }) => number)
+  | undefined;
+declare const cancelIdleCallback: ((id: number) => void) | undefined;
 declare const setTimeout: ((cb: () => void, ms: number) => number) | undefined;
 declare const clearTimeout: ((id: number) => void) | undefined;
 
@@ -266,19 +273,9 @@ function buildWebEffectsCss(): string {
   50% { opacity: calc(var(--op-aura-strength, 0.075) * 1.42); }
 }
 
-@keyframes op-composer-breathe {
-  0%, 100% {
-    box-shadow:
-      inset 0 1px 0 var(--op-specular-strong),
-      0 0 18px -6px var(--op-accent-24),
-      var(--op-composer-shadow);
-  }
-  50% {
-    box-shadow:
-      inset 0 1px 0 var(--op-specular-strong),
-      0 0 26px -4px var(--op-accent-38),
-      var(--op-composer-shadow);
-  }
+@keyframes op-composer-glow-opacity {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.92; }
 }
 
 ${presetBlocks}
@@ -619,9 +616,20 @@ html[data-obsidian-prism][data-op-focus="on"] [data-op-composer-focused="1"]::be
   opacity: 0.9;
 }
 
+html[data-obsidian-prism][data-op-focus="on"] [data-op-composer-focused="1"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 5;
+  box-shadow: inset 0 0 16px -6px var(--op-accent-38);
+  opacity: 0.65;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  html[data-obsidian-prism][data-op-focus="on"][data-op-anim="on"] [data-op-composer-focused="1"] {
-    animation: op-composer-breathe 4.4s ease-in-out infinite;
+  html[data-obsidian-prism][data-op-focus="on"][data-op-anim="on"] [data-op-composer-focused="1"]::after {
+    animation: op-composer-glow-opacity 4.4s ease-in-out infinite;
   }
 
   html[data-obsidian-prism][data-op-focus="on"][data-op-anim="on"] [data-op-composer-focused="1"]::before {
@@ -629,10 +637,14 @@ html[data-obsidian-prism][data-op-focus="on"] [data-op-composer-focused="1"]::be
   }
 }
 
-html[data-obsidian-prism][data-op-focus="on"] input:focus-visible,
-html[data-obsidian-prism][data-op-focus="on"] textarea:not([data-composer-input]):focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 1px var(--op-accent-38), 0 0 0 3px var(--op-accent-14);
+/* Pause decorative animations while tab/window is hidden */
+html[data-obsidian-prism][data-op-hidden="1"]::before,
+html[data-obsidian-prism][data-op-hidden="1"]::after,
+html[data-obsidian-prism][data-op-hidden="1"] [data-op-composer-focused="1"]::before,
+html[data-obsidian-prism][data-op-hidden="1"] [data-op-composer-focused="1"]::after,
+html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-label"],
+html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-preview"] {
+  animation-play-state: paused !important;
 }
 
 html[data-obsidian-prism][data-op-focus="on"] button:focus-visible,
@@ -651,7 +663,6 @@ html[data-obsidian-prism][data-op-focus="on"] *::-webkit-scrollbar-thumb:hover {
 html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
 }
 
 html[data-obsidian-prism][data-op-font="obsidian"] {
@@ -723,18 +734,20 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
   }
 }
 
-/* 9. Smooth micro-transitions */
+/* 9. Smooth micro-transitions (strictly scoped to interactive chrome controls) */
 @media (prefers-reduced-motion: no-preference) {
-  html[data-obsidian-prism][data-op-motion="on"] button,
-  html[data-obsidian-prism][data-op-motion="on"] [role="button"],
   html[data-obsidian-prism][data-op-motion="on"] [role="menuitem"],
   html[data-obsidian-prism][data-op-motion="on"] [role="option"],
   html[data-obsidian-prism][data-op-motion="on"] [data-op-composer-card="1"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-op-stop-circle="1"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="combined-model-selector"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="agent-thinking-selector"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="mode-control"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid^="sidebar-workspace-row-"],
-  html[data-obsidian-prism][data-op-motion="on"] input {
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="sidebar-global-new-workspace"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="sidebar-history"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="sidebar-search"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="sidebar-schedules"] {
     transition:
       box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
       border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -745,10 +758,8 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
 `;
 }
 
-function readTokenHex(elements: readonly MinimalElement[], prop: string): string | null {
-  if (typeof getComputedStyle !== "function") return null;
-  for (const el of elements) {
-    const style = getComputedStyle(el);
+function readTokenHexFromStyles(styles: readonly MinimalComputedStyle[], prop: string): string | null {
+  for (const style of styles) {
     const val = normalizeColorToHex(style.getPropertyValue(prop));
     if (val) return val;
   }
@@ -759,18 +770,23 @@ function detectActiveObsidianPreset(): ObsidianPrismThemeId | null {
   if (typeof document === "undefined" || typeof getComputedStyle !== "function") return null;
 
   const candidates: MinimalElement[] = [document.documentElement];
-  if (document.body) candidates.push(document.body);
+  let bodyStyleIndex = -1;
+  if (document.body) {
+    bodyStyleIndex = candidates.length;
+    candidates.push(document.body);
+  }
   const rootEl = document.getElementById("root") as MinimalElement | null;
   if (rootEl && "style" in rootEl) {
     candidates.push(rootEl);
     if (rootEl.firstElementChild) candidates.push(rootEl.firstElementChild);
   }
 
-  const surface0 =
-    readTokenHex(candidates, "--colors-surface0") ??
-    (document.body ? normalizeColorToHex(getComputedStyle(document.body).backgroundColor) : null);
-  const accent = readTokenHex(candidates, "--colors-accent");
-  const sidebar = readTokenHex(candidates, "--colors-surface-sidebar");
+  const styles = candidates.map((el) => getComputedStyle(el));
+  const bodyBg =
+    bodyStyleIndex >= 0 ? normalizeColorToHex(styles[bodyStyleIndex]?.backgroundColor) : null;
+  const surface0 = readTokenHexFromStyles(styles, "--colors-surface0") ?? bodyBg;
+  const accent = readTokenHexFromStyles(styles, "--colors-accent");
+  const sidebar = readTokenHexFromStyles(styles, "--colors-surface-sidebar");
 
   for (const preset of OBSIDIAN_PRISM_PRESETS) {
     const bgMatch = surface0 === preset.colors.background.toLowerCase();
@@ -785,20 +801,90 @@ function detectActiveObsidianPreset(): ObsidianPrismThemeId | null {
   return null;
 }
 
-let currentSettings: ObsidianPrismEffectsSettings = { ...DEFAULT_EFFECTS_SETTINGS };
-let activeObserver: MinimalMutationObserver | null = null;
-let bodyObserver: MinimalMutationObserver | null = null;
-let scheduledFrame: number | null = null;
-let chromeTagTimer: number | null = null;
-let focusedComposerCard: MinimalElement | null = null;
-const taggedComposerCards = new Set<MinimalElement>();
-const taggedTopHeaders = new Set<MinimalElement>();
-const taggedSeams = new Set<MinimalElement>();
-const taggedStopCircles = new Set<MinimalElement>();
-const taggedStopGlyphs = new Set<MinimalElement>();
-let checkedSeamNodes = new WeakSet<MinimalElement>();
-let activePresetId: ObsidianPrismThemeId | null = null;
-let installed = false;
+const CONTROLLER_KEY = Symbol.for("paseo.obsidian-prism.web-controller.v1");
+const SEAM_BATCH_LIMIT = 120;
+const SEAM_SKIP_TESTIDS = new Set([
+  "assistant-message",
+  "user-message",
+  "tool-call-group",
+  "tool-call-badge",
+  "op-thinking-streaming",
+  "op-thinking-done",
+  "message-input-root",
+]);
+const NON_STOP_BUTTON_TESTIDS = new Set([
+  "combined-model-selector",
+  "agent-thinking-selector",
+  "mode-control",
+  "composer-diff-stat-pill",
+  "composer-parent-agent-pill",
+]);
+
+interface WebEffectsController {
+  refCount: number;
+  settings: ObsidianPrismEffectsSettings;
+  activePresetId: ObsidianPrismThemeId | null;
+  lastSyncKey: string | null;
+  activeObserver: MinimalMutationObserver | null;
+  bodyObserver: MinimalMutationObserver | null;
+  colorSchemeQuery: MinimalMediaQueryList | null;
+  onColorSchemeChange: (() => void) | null;
+  scheduledFrame: number | null;
+  chromeTagTimer: number | null;
+  seamIdleHandle: number | null;
+  seamIdleIsNative: boolean;
+  focusedComposerCard: MinimalElement | null;
+  taggedStopCircles: Set<MinimalElement>;
+  taggedStopGlyphs: Set<MinimalElement>;
+  checkedSeamNodes: WeakSet<MinimalElement>;
+  checkedHeaderNodes: WeakSet<MinimalElement>;
+  composerButtonCache: WeakMap<MinimalElement, { sig: string; circle: MinimalElement | null }>;
+  pendingChromeRoots: Set<MinimalElement>;
+  pendingSeamQueue: MinimalElement[];
+  pendingComposerOnly: boolean;
+  pendingHeaderScan: boolean;
+  onFocusIn: ((event: MinimalFocusEvent) => void) | null;
+  onFocusOut: ((event: MinimalFocusEvent) => void) | null;
+  onVisibilityChange: ((event: MinimalFocusEvent) => void) | null;
+}
+
+function getController(): WebEffectsController | undefined {
+  return (globalThis as Record<PropertyKey, unknown>)[CONTROLLER_KEY] as
+    | WebEffectsController
+    | undefined;
+}
+
+function createController(initial: ObsidianPrismEffectsSettings): WebEffectsController {
+  const ctrl: WebEffectsController = {
+    refCount: 0,
+    settings: { ...initial },
+    activePresetId: null,
+    lastSyncKey: null,
+    activeObserver: null,
+    bodyObserver: null,
+    colorSchemeQuery: null,
+    onColorSchemeChange: null,
+    scheduledFrame: null,
+    chromeTagTimer: null,
+    seamIdleHandle: null,
+    seamIdleIsNative: false,
+    focusedComposerCard: null,
+    taggedStopCircles: new Set<MinimalElement>(),
+    taggedStopGlyphs: new Set<MinimalElement>(),
+    checkedSeamNodes: new WeakSet<MinimalElement>(),
+    checkedHeaderNodes: new WeakSet<MinimalElement>(),
+    composerButtonCache: new WeakMap<MinimalElement, { sig: string; circle: MinimalElement | null }>(),
+    pendingChromeRoots: new Set<MinimalElement>(),
+    pendingSeamQueue: [],
+    pendingComposerOnly: false,
+    pendingHeaderScan: false,
+    onFocusIn: null,
+    onFocusOut: null,
+    onVisibilityChange: null,
+  };
+  (globalThis as Record<PropertyKey, unknown>)[CONTROLLER_KEY] = ctrl;
+  return ctrl;
+}
 
 function findComposerCardFromTextarea(el: MinimalElement | null): MinimalElement | null {
   if (!el || typeof el.closest !== "function") return null;
@@ -825,22 +911,65 @@ function findComposerCardFromTarget(target: unknown): MinimalElement | null {
   return findComposerCardFromTextarea(el);
 }
 
-function markBorderedHeaderDescendants(node: MinimalElement | null, depth = 0): void {
-  if (!node || depth > 3 || typeof getComputedStyle !== "function") return;
-  const cs = getComputedStyle(node);
-  const bw = Number.parseFloat(cs.borderBottomWidth ?? "0");
-  if (bw > 0 && cs.borderBottomStyle !== "none") {
-    if (!taggedTopHeaders.has(node)) {
-      node.setAttribute?.("data-op-top-header", "1");
-      taggedTopHeaders.add(node);
-    }
+function collectBorderedHeaderCandidates(
+  ctrl: WebEffectsController,
+  node: MinimalElement | null,
+  out: MinimalElement[],
+  depth = 0,
+): void {
+  if (!node || depth > 3 || node.isConnected === false) return;
+  if (!ctrl.checkedHeaderNodes.has(node)) {
+    ctrl.checkedHeaderNodes.add(node);
+    out.push(node);
   }
   let child = node.firstElementChild;
   let guard = 0;
   while (child && guard < 4) {
-    markBorderedHeaderDescendants(child, depth + 1);
+    collectBorderedHeaderCandidates(ctrl, child, out, depth + 1);
     child = child.nextElementSibling ?? null;
     guard++;
+  }
+}
+
+function tagTopWorkspaceHeaders(ctrl: WebEffectsController): void {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return;
+  const tabRows = document.querySelectorAll('[data-testid="workspace-tabs-row"]');
+  const candidates: MinimalElement[] = [];
+
+  for (let i = 0; i < tabRows.length; i++) {
+    const row = tabRows[i];
+    const pane = row?.closest?.('[data-testid^="workspace-pane-"]') ?? null;
+    if (!row || !pane) continue;
+    let cur: MinimalElement | null = row;
+    while (cur && cur.parentElement && cur.parentElement !== pane) {
+      if (cur.previousElementSibling) {
+        collectBorderedHeaderCandidates(ctrl, cur.previousElementSibling, candidates);
+      }
+      cur = cur.parentElement;
+    }
+    if (cur?.previousElementSibling) {
+      collectBorderedHeaderCandidates(ctrl, cur.previousElementSibling, candidates);
+    }
+  }
+
+  if (candidates.length === 0) return;
+
+  // Read phase
+  const toTag: MinimalElement[] = [];
+  for (const node of candidates) {
+    if (node.isConnected === false) continue;
+    const cs = getComputedStyle(node);
+    const bw = Number.parseFloat(cs.borderBottomWidth ?? "0");
+    if (bw > 0 && cs.borderBottomStyle !== "none") {
+      toTag.push(node);
+    }
+  }
+
+  // Write phase
+  for (const node of toTag) {
+    if (node.getAttribute?.("data-op-top-header") !== "1") {
+      node.setAttribute?.("data-op-top-header", "1");
+    }
   }
 }
 
@@ -883,7 +1012,8 @@ function findStopCircleTarget(btn: MinimalElement): MinimalElement | null {
   if (redEl) {
     // If React reused a previously tagged button for Send/Voice, verify it's still Stop.
     if (redEl.getAttribute?.("data-op-stop-circle") === "1" && !isStopLabeled) {
-      const hasSquare = Boolean(redEl.querySelector?.("svg rect")) ||
+      const hasSquare =
+        Boolean(redEl.querySelector?.("svg rect")) ||
         Boolean(redEl.firstElementChild?.getAttribute?.("data-op-stop-glyph") === "1");
       if (!hasSquare) return null;
     }
@@ -905,13 +1035,14 @@ function colorsClose(a: [number, number, number], b: [number, number, number]): 
 }
 
 const SEAM_SKIP_ANCESTOR =
-  'pre, code, table, .xterm, [data-paseo-markdown-tag="pre"], [data-testid="message-input-root"], [data-testid="assistant-message"], [data-testid="user-message"], [data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="op-thinking-streaming"], [data-testid="op-thinking-done"], .enrm-text';
+  '[data-testid="assistant-message"], [data-testid="user-message"], [data-testid="tool-call-group"], [data-testid="tool-call-badge"], [data-testid="op-thinking-streaming"], [data-testid="op-thinking-done"], [data-testid="message-input-root"], .enrm-text, pre, code, table, .xterm, [data-paseo-markdown-tag="pre"]';
 
 function classifySingleBorderSeam(
   el: MinimalElement,
   themeBorderRgb: [number, number, number],
 ): "t" | "b" | "l" | "r" | null {
   if (typeof getComputedStyle !== "function") return null;
+  if (el.isConnected === false) return null;
   if (el.getAttribute?.("data-op-top-header") === "1") return null;
   if (el.closest?.(SEAM_SKIP_ANCESTOR)) {
     return null;
@@ -960,143 +1091,57 @@ function classifySingleBorderSeam(
 }
 
 function collectSeamCandidatesInSubtree(
+  ctrl: WebEffectsController,
   root: MinimalElement,
   out: MinimalElement[],
   depth = 0,
 ): void {
-  if (depth > 8) return;
+  if (depth > 8 || root.isConnected === false) return;
   const tag = root.tagName?.toUpperCase();
   if (tag !== "DIV") return;
   const testId = root.getAttribute?.("data-testid") ?? "";
-  if (
-    testId === "message-input-root" ||
-    testId === "assistant-message" ||
-    testId === "user-message" ||
-    testId === "tool-call-group" ||
-    testId === "tool-call-badge" ||
-    testId === "op-thinking-streaming" ||
-    testId === "op-thinking-done"
-  ) {
+  if (testId && SEAM_SKIP_TESTIDS.has(testId)) {
     return;
   }
-  if (!checkedSeamNodes.has(root)) {
-    checkedSeamNodes.add(root);
+  if (!ctrl.checkedSeamNodes.has(root)) {
+    ctrl.checkedSeamNodes.add(root);
     out.push(root);
   }
   let child = root.firstElementChild;
   let guard = 0;
   while (child && guard < 48) {
-    collectSeamCandidatesInSubtree(child, out, depth + 1);
+    collectSeamCandidatesInSubtree(ctrl, child, out, depth + 1);
     child = child.nextElementSibling ?? null;
     guard++;
   }
 }
 
-function tagComposerElementsOnly(): void {
-  if (Platform.OS !== "web" || typeof document === "undefined") return;
-
-  // 1. Composer cards
-  const textareas = document.querySelectorAll('[data-testid="message-input-root"] textarea');
-  for (let i = 0; i < textareas.length; i++) {
-    const card = findComposerCardFromTextarea(textareas[i] ?? null);
-    if (card && !taggedComposerCards.has(card)) {
-      card.setAttribute?.("data-op-composer-card", "1");
-      taggedComposerCards.add(card);
-    }
+function cancelSeamIdleWork(ctrl: WebEffectsController): void {
+  if (ctrl.seamIdleHandle === null) return;
+  if (ctrl.seamIdleIsNative && typeof cancelIdleCallback === "function") {
+    cancelIdleCallback(ctrl.seamIdleHandle);
+  } else if (typeof clearTimeout === "function") {
+    clearTimeout(ctrl.seamIdleHandle);
   }
-
-  // 2. Composer stop buttons: target ONLY the actual circular inner element, never outer square wrappers
-  const composerButtons = document.querySelectorAll(
-    '[data-testid="message-input-root"] button, [data-testid="message-input-root"] [role="button"]',
-  );
-  const seenStopCircles = new Set<MinimalElement>();
-  const seenStopGlyphs = new Set<MinimalElement>();
-  for (let i = 0; i < composerButtons.length; i++) {
-    const btn = composerButtons[i];
-    if (!btn) continue;
-    const circle = findStopCircleTarget(btn);
-    if (!circle) continue;
-    seenStopCircles.add(circle);
-    if (!taggedStopCircles.has(circle)) {
-      circle.setAttribute?.("data-op-stop-circle", "1");
-      taggedStopCircles.add(circle);
-    }
-    const inner = circle.firstElementChild;
-    if (
-      inner &&
-      inner.tagName?.toUpperCase() === "DIV" &&
-      !inner.querySelector?.("svg") &&
-      typeof getComputedStyle === "function" &&
-      (inner.getAttribute?.("data-op-stop-glyph") === "1" ||
-        isNearWhiteColor(getComputedStyle(inner).backgroundColor))
-    ) {
-      seenStopGlyphs.add(inner);
-      if (!taggedStopGlyphs.has(inner)) {
-        inner.setAttribute?.("data-op-stop-glyph", "1");
-        taggedStopGlyphs.add(inner);
-      }
-    }
-  }
-  for (const prev of Array.from(taggedStopCircles)) {
-    if (!seenStopCircles.has(prev)) {
-      prev.removeAttribute?.("data-op-stop-circle");
-      taggedStopCircles.delete(prev);
-    }
-  }
-  for (const prev of Array.from(taggedStopGlyphs)) {
-    if (!seenStopGlyphs.has(prev)) {
-      prev.removeAttribute?.("data-op-stop-glyph");
-      taggedStopGlyphs.delete(prev);
-    }
-  }
+  ctrl.seamIdleHandle = null;
+  ctrl.seamIdleIsNative = false;
 }
 
-function tagChromeElements(incrementalRoots?: readonly MinimalElement[]): void {
-  if (Platform.OS !== "web" || typeof document === "undefined") return;
+function drainSeamQueueBatch(ctrl: WebEffectsController): void {
+  if (ctrl.pendingSeamQueue.length === 0) return;
 
-  tagComposerElementsOnly();
-
-  // 3. Top workspace header directly preceding the tab rail inside each workspace pane
-  const tabRows = document.querySelectorAll('[data-testid="workspace-tabs-row"]');
-  for (let i = 0; i < tabRows.length; i++) {
-    const row = tabRows[i];
-    const pane = row?.closest?.('[data-testid^="workspace-pane-"]') ?? null;
-    if (!row || !pane) continue;
-    let cur: MinimalElement | null = row;
-    while (cur && cur.parentElement && cur.parentElement !== pane) {
-      if (cur.previousElementSibling) {
-        markBorderedHeaderDescendants(cur.previousElementSibling);
-      }
-      cur = cur.parentElement;
-    }
-    if (cur?.previousElementSibling) {
-      markBorderedHeaderDescendants(cur.previousElementSibling);
-    }
-  }
-
-  // 4. Incremental, read/write-separated feathered seam tagging (avoids scanning chat timeline nodes)
-  const activePreset = OBSIDIAN_PRISM_PRESETS.find((p) => p.id === activePresetId);
+  const activePreset = OBSIDIAN_PRISM_PRESETS.find((p) => p.id === ctrl.activePresetId);
   const themeBorderRgb = activePreset ? parseRgbChannels(activePreset.colors.border) : null;
-  if (!themeBorderRgb || !currentSettings.softDividers) return;
-
-  const candidates: MinimalElement[] = [];
-  if (incrementalRoots && incrementalRoots.length > 0) {
-    for (const root of incrementalRoots) {
-      collectSeamCandidatesInSubtree(root, candidates);
-    }
-  } else {
-    const appRoot =
-      (document.getElementById("root") as MinimalElement | null) ?? document.body;
-    if (appRoot) {
-      collectSeamCandidatesInSubtree(appRoot, candidates);
-    }
+  if (!themeBorderRgb || !ctrl.settings.softDividers) {
+    ctrl.pendingSeamQueue = [];
+    return;
   }
 
-  if (candidates.length === 0) return;
+  const batch = ctrl.pendingSeamQueue.splice(0, SEAM_BATCH_LIMIT);
 
   // Read phase: classify all candidate nodes before writing any attributes
   const toApply: Array<{ el: MinimalElement; seam: "t" | "b" | "l" | "r" }> = [];
-  for (const div of candidates) {
+  for (const div of batch) {
     const seam = classifySingleBorderSeam(div, themeBorderRgb);
     if (seam) {
       toApply.push({ el: div, seam });
@@ -1105,72 +1150,267 @@ function tagChromeElements(incrementalRoots?: readonly MinimalElement[]): void {
 
   // Write phase: batch DOM attribute mutations
   for (const { el, seam } of toApply) {
+    if (el.isConnected === false) continue;
     if (el.getAttribute?.("data-op-seam") !== seam) {
       el.setAttribute?.("data-op-seam", seam);
     }
-    taggedSeams.add(el);
+  }
+
+  if (ctrl.pendingSeamQueue.length > 0) {
+    scheduleSeamIdleDrain(ctrl);
   }
 }
 
-let pendingChromeRoots: MinimalElement[] = [];
-let pendingComposerOnly = false;
+function scheduleSeamIdleDrain(ctrl: WebEffectsController): void {
+  if (ctrl.seamIdleHandle !== null || ctrl.pendingSeamQueue.length === 0) return;
+  const run = () => {
+    ctrl.seamIdleHandle = null;
+    ctrl.seamIdleIsNative = false;
+    drainSeamQueueBatch(ctrl);
+  };
+  if (typeof requestIdleCallback === "function") {
+    ctrl.seamIdleIsNative = true;
+    ctrl.seamIdleHandle = requestIdleCallback(run, { timeout: 250 });
+  } else if (typeof setTimeout === "function") {
+    ctrl.seamIdleIsNative = false;
+    ctrl.seamIdleHandle = setTimeout(run, 16);
+  } else {
+    drainSeamQueueBatch(ctrl);
+  }
+}
 
-function scheduleTagChromeElements(records?: readonly MinimalMutationRecord[]): void {
+function setFocusedComposerCard(ctrl: WebEffectsController, next: MinimalElement | null): void {
+  if (next && next.getAttribute?.("data-op-composer-card") !== "1") {
+    next.setAttribute?.("data-op-composer-card", "1");
+  }
+  if (ctrl.focusedComposerCard === next) return;
+  ctrl.focusedComposerCard?.removeAttribute?.("data-op-composer-focused");
+  ctrl.focusedComposerCard = next;
+  ctrl.focusedComposerCard?.setAttribute?.("data-op-composer-focused", "1");
+}
+
+function tagComposerElementsOnly(ctrl: WebEffectsController): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+
+  if (ctrl.focusedComposerCard && ctrl.focusedComposerCard.isConnected === false) {
+    setFocusedComposerCard(ctrl, null);
+  }
+
+  // Scope queries strictly within each composer root (never scan all document buttons)
+  const composerRoots = document.querySelectorAll('[data-testid="message-input-root"]');
+  const seenStopCircles = new Set<MinimalElement>();
+  const seenStopGlyphs = new Set<MinimalElement>();
+
+  for (let r = 0; r < composerRoots.length; r++) {
+    const root = composerRoots[r];
+    if (!root || root.isConnected === false || typeof root.querySelectorAll !== "function") {
+      continue;
+    }
+
+    // 1. Composer card
+    const textareas = root.querySelectorAll("textarea");
+    for (let i = 0; i < textareas.length; i++) {
+      const card = findComposerCardFromTextarea(textareas[i] ?? null);
+      if (card && card.getAttribute?.("data-op-composer-card") !== "1") {
+        card.setAttribute?.("data-op-composer-card", "1");
+      }
+    }
+
+    // 2. Composer stop buttons: target ONLY the actual circular inner element
+    const composerButtons = root.querySelectorAll('button, [role="button"]');
+    for (let i = 0; i < composerButtons.length; i++) {
+      const btn = composerButtons[i];
+      if (!btn || btn.isConnected === false) continue;
+
+      const testId = btn.getAttribute?.("data-testid") ?? "";
+      if (testId && NON_STOP_BUTTON_TESTIDS.has(testId)) continue;
+
+      const ariaLabel = btn.getAttribute?.("aria-label") ?? "";
+      const childCount = btn.childElementCount ?? 0;
+      const sig = `${ariaLabel}|${testId}|${childCount}`;
+      const cached = ctrl.composerButtonCache.get(btn);
+
+      let circle: MinimalElement | null;
+      if (
+        cached &&
+        cached.sig === sig &&
+        (cached.circle === null || cached.circle.isConnected !== false) &&
+        !isStopButtonWrapper(btn)
+      ) {
+        circle = cached.circle;
+      } else {
+        circle = findStopCircleTarget(btn);
+        ctrl.composerButtonCache.set(btn, { sig, circle });
+      }
+
+      if (!circle || circle.isConnected === false) continue;
+      seenStopCircles.add(circle);
+      if (!ctrl.taggedStopCircles.has(circle)) {
+        circle.setAttribute?.("data-op-stop-circle", "1");
+        ctrl.taggedStopCircles.add(circle);
+      }
+
+      const inner = circle.firstElementChild;
+      if (
+        inner &&
+        inner.tagName?.toUpperCase() === "DIV" &&
+        !inner.querySelector?.("svg") &&
+        typeof getComputedStyle === "function" &&
+        (inner.getAttribute?.("data-op-stop-glyph") === "1" ||
+          isNearWhiteColor(getComputedStyle(inner).backgroundColor))
+      ) {
+        seenStopGlyphs.add(inner);
+        if (!ctrl.taggedStopGlyphs.has(inner)) {
+          inner.setAttribute?.("data-op-stop-glyph", "1");
+          ctrl.taggedStopGlyphs.add(inner);
+        }
+      }
+    }
+  }
+
+  for (const prev of Array.from(ctrl.taggedStopCircles)) {
+    if (!seenStopCircles.has(prev)) {
+      prev.removeAttribute?.("data-op-stop-circle");
+      ctrl.taggedStopCircles.delete(prev);
+    }
+  }
+  for (const prev of Array.from(ctrl.taggedStopGlyphs)) {
+    if (!seenStopGlyphs.has(prev)) {
+      prev.removeAttribute?.("data-op-stop-glyph");
+      ctrl.taggedStopGlyphs.delete(prev);
+    }
+  }
+}
+
+function tagChromeElements(
+  ctrl: WebEffectsController,
+  incrementalRoots?: readonly MinimalElement[],
+  includeHeaders = true,
+): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+
+  tagComposerElementsOnly(ctrl);
+
+  if (includeHeaders) {
+    tagTopWorkspaceHeaders(ctrl);
+  }
+
+  // Incremental, bounded, read/write-separated feathered seam tagging
+  const activePreset = OBSIDIAN_PRISM_PRESETS.find((p) => p.id === ctrl.activePresetId);
+  const themeBorderRgb = activePreset ? parseRgbChannels(activePreset.colors.border) : null;
+  if (!themeBorderRgb || !ctrl.settings.softDividers) return;
+
+  const candidates: MinimalElement[] = [];
+  if (incrementalRoots && incrementalRoots.length > 0) {
+    for (const root of incrementalRoots) {
+      collectSeamCandidatesInSubtree(ctrl, root, candidates);
+    }
+  } else {
+    const appRoot = (document.getElementById("root") as MinimalElement | null) ?? document.body;
+    if (appRoot) {
+      collectSeamCandidatesInSubtree(ctrl, appRoot, candidates);
+    }
+  }
+
+  if (candidates.length === 0) return;
+
+  for (const candidate of candidates) {
+    ctrl.pendingSeamQueue.push(candidate);
+  }
+
+  // Process first bounded chunk immediately, yield overflow to idle callback
+  drainSeamQueueBatch(ctrl);
+}
+
+function maybeContainsWorkspaceChrome(el: MinimalElement): boolean {
+  const testId = el.getAttribute?.("data-testid") ?? "";
+  if (testId === "workspace-tabs-row" || testId.startsWith("workspace-pane-")) {
+    return true;
+  }
+  return Boolean(
+    el.querySelector?.('[data-testid="workspace-tabs-row"], [data-testid^="workspace-pane-"]'),
+  );
+}
+
+function scheduleTagChromeElements(
+  ctrl: WebEffectsController,
+  records?: readonly MinimalMutationRecord[],
+): void {
   if (records && records.length > 0) {
     let sawComposer = false;
     let sawChrome = false;
+    const targetState = new Map<MinimalElement, "skip" | "composer" | "chrome">();
+
     for (const rec of records) {
       const target = rec.target;
       if (!target || typeof target.closest !== "function") continue;
-      // Ignore high-churn mutations inside message bodies / timelines completely
-      if (target.closest(SEAM_SKIP_ANCESTOR)) {
-        if (target.closest('[data-testid="message-input-root"]')) {
-          sawComposer = true;
+
+      let state = targetState.get(target);
+      if (state === undefined) {
+        const skippedAncestor = target.closest(SEAM_SKIP_ANCESTOR);
+        if (skippedAncestor) {
+          state =
+            skippedAncestor.getAttribute?.("data-testid") === "message-input-root"
+              ? "composer"
+              : "skip";
+        } else {
+          state = "chrome";
         }
+        targetState.set(target, state);
+      }
+
+      if (state === "skip") continue;
+      if (state === "composer") {
+        sawComposer = true;
         continue;
       }
+
       if (rec.addedNodes && rec.addedNodes.length > 0) {
         for (let i = 0; i < rec.addedNodes.length; i++) {
           const added = rec.addedNodes[i];
-          if (added && added.tagName?.toUpperCase() === "DIV") {
-            pendingChromeRoots.push(added);
-            sawChrome = true;
+          if (!added || added.isConnected === false || added.tagName?.toUpperCase() !== "DIV") {
+            continue;
           }
+          const addedTestId = added.getAttribute?.("data-testid") ?? "";
+          if (addedTestId && SEAM_SKIP_TESTIDS.has(addedTestId)) {
+            if (addedTestId === "message-input-root") sawComposer = true;
+            continue;
+          }
+          if (ctrl.pendingChromeRoots.size < 256) {
+            ctrl.pendingChromeRoots.add(added);
+          }
+          if (!ctrl.pendingHeaderScan && maybeContainsWorkspaceChrome(added)) {
+            ctrl.pendingHeaderScan = true;
+          }
+          sawChrome = true;
         }
       }
     }
+
     if (!sawChrome && !sawComposer) return;
     if (!sawChrome && sawComposer) {
-      pendingComposerOnly = true;
+      ctrl.pendingComposerOnly = true;
     }
   }
 
-  if (chromeTagTimer !== null || typeof setTimeout !== "function") return;
-  chromeTagTimer = setTimeout(() => {
-    chromeTagTimer = null;
-    const roots = pendingChromeRoots;
-    const composerOnly = pendingComposerOnly && roots.length === 0;
-    pendingChromeRoots = [];
-    pendingComposerOnly = false;
+  if (ctrl.chromeTagTimer !== null || typeof setTimeout !== "function") return;
+  ctrl.chromeTagTimer = setTimeout(() => {
+    ctrl.chromeTagTimer = null;
+    const roots = Array.from(ctrl.pendingChromeRoots).filter((el) => el.isConnected !== false);
+    const composerOnly = ctrl.pendingComposerOnly && roots.length === 0;
+    const includeHeaders = ctrl.pendingHeaderScan;
+    ctrl.pendingChromeRoots.clear();
+    ctrl.pendingComposerOnly = false;
+    ctrl.pendingHeaderScan = false;
+
     if (composerOnly) {
-      tagComposerElementsOnly();
+      tagComposerElementsOnly(ctrl);
     } else if (roots.length > 0) {
-      tagChromeElements(roots);
+      tagChromeElements(ctrl, roots, includeHeaders);
     } else {
-      tagChromeElements();
+      tagChromeElements(ctrl, undefined, true);
     }
   }, 140);
-}
-
-function setFocusedComposerCard(next: MinimalElement | null): void {
-  if (next && !taggedComposerCards.has(next)) {
-    next.setAttribute?.("data-op-composer-card", "1");
-    taggedComposerCards.add(next);
-  }
-  if (focusedComposerCard === next) return;
-  focusedComposerCard?.removeAttribute?.("data-op-composer-focused");
-  focusedComposerCard = next;
-  focusedComposerCard?.setAttribute?.("data-op-composer-focused", "1");
 }
 
 function clearRootAttributes(root: MinimalElement): void {
@@ -1186,195 +1426,235 @@ function clearRootAttributes(root: MinimalElement): void {
   delete root.dataset.opMotion;
   delete root.dataset.opFont;
   delete root.dataset.opLigatures;
+  delete root.dataset.opHidden;
 }
 
-function incrementWindowRefCount(root: MinimalElement): number {
-  const prev = Number.parseInt(root.dataset.opRefcount ?? "0", 10);
-  const next = (Number.isFinite(prev) && prev > 0 ? prev : 0) + 1;
-  root.dataset.opRefcount = String(next);
-  return next;
+function syncVisibilityAttribute(): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+  document.documentElement.dataset.opHidden = document.hidden ? "1" : "0";
 }
 
-function decrementWindowRefCount(root: MinimalElement): number {
-  const prev = Number.parseInt(root.dataset.opRefcount ?? "1", 10);
-  const next = Math.max(0, (Number.isFinite(prev) && prev > 0 ? prev : 1) - 1);
-  if (next > 0) {
-    root.dataset.opRefcount = String(next);
-  } else {
-    delete root.dataset.opRefcount;
-  }
-  return next;
-}
-
-function syncDocumentAttributes(): void {
+function syncDocumentAttributes(ctrl: WebEffectsController): void {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
   const root = document.documentElement;
 
-  if (!currentSettings.effectsEnabled) {
-    activePresetId = null;
+  if (!ctrl.settings.effectsEnabled) {
+    if (ctrl.lastSyncKey === "disabled") return;
+    ctrl.activePresetId = null;
+    ctrl.lastSyncKey = "disabled";
     clearRootAttributes(root);
     return;
   }
 
   const detected = detectActiveObsidianPreset();
-  const presetChanged = detected !== activePresetId;
-  activePresetId = detected;
+  const presetChanged = detected !== ctrl.activePresetId;
+  ctrl.activePresetId = detected;
   if (!detected) {
+    if (ctrl.lastSyncKey === "none") return;
+    ctrl.lastSyncKey = "none";
     clearRootAttributes(root);
     return;
   }
+
+  const syncKey = `${detected}|${JSON.stringify(ctrl.settings)}`;
+  if (syncKey === ctrl.lastSyncKey) return;
+  ctrl.lastSyncKey = syncKey;
+
   if (presetChanged) {
-    checkedSeamNodes = new WeakSet<MinimalElement>();
+    ctrl.checkedSeamNodes = new WeakSet<MinimalElement>();
+    ctrl.checkedHeaderNodes = new WeakSet<MinimalElement>();
+    ctrl.pendingSeamQueue = [];
   }
 
   root.dataset.obsidianPrism = detected;
-  root.dataset.opRibbon = currentSettings.topRibbon ? "on" : "off";
-  root.dataset.opAmbient = currentSettings.ambientIntensity;
-  root.dataset.opAnim = currentSettings.animatedPrism ? "on" : "off";
-  root.dataset.opDividers = currentSettings.softDividers ? "on" : "off";
-  root.dataset.opGlass = currentSettings.glassBlur ? "on" : "off";
-  root.dataset.opFocus = currentSettings.prismFocus ? "on" : "off";
-  root.dataset.opSidebar = currentSettings.sidebarPolish ? "on" : "off";
-  root.dataset.opComposer = currentSettings.composerPolish ? "on" : "off";
-  root.dataset.opMotion = currentSettings.smoothTransitions ? "on" : "off";
-  root.dataset.opFont = currentSettings.fontPreset;
-  root.dataset.opLigatures = currentSettings.codeLigatures ? "on" : "off";
-  tagChromeElements();
+  root.dataset.opRibbon = ctrl.settings.topRibbon ? "on" : "off";
+  root.dataset.opAmbient = ctrl.settings.ambientIntensity;
+  root.dataset.opAnim = ctrl.settings.animatedPrism ? "on" : "off";
+  root.dataset.opDividers = ctrl.settings.softDividers ? "on" : "off";
+  root.dataset.opGlass = ctrl.settings.glassBlur ? "on" : "off";
+  root.dataset.opFocus = ctrl.settings.prismFocus ? "on" : "off";
+  root.dataset.opSidebar = ctrl.settings.sidebarPolish ? "on" : "off";
+  root.dataset.opComposer = ctrl.settings.composerPolish ? "on" : "off";
+  root.dataset.opMotion = ctrl.settings.smoothTransitions ? "on" : "off";
+  root.dataset.opFont = ctrl.settings.fontPreset;
+  root.dataset.opLigatures = ctrl.settings.codeLigatures ? "on" : "off";
+  syncVisibilityAttribute();
+  tagChromeElements(ctrl, undefined, true);
 }
 
-function scheduleSync(): void {
-  if (scheduledFrame !== null) return;
+function scheduleSync(ctrl: WebEffectsController): void {
+  if (ctrl.scheduledFrame !== null) return;
   if (typeof requestAnimationFrame === "function") {
-    scheduledFrame = requestAnimationFrame(() => {
-      scheduledFrame = null;
-      syncDocumentAttributes();
+    ctrl.scheduledFrame = requestAnimationFrame(() => {
+      ctrl.scheduledFrame = null;
+      syncDocumentAttributes(ctrl);
     });
   } else {
-    syncDocumentAttributes();
+    syncDocumentAttributes(ctrl);
   }
 }
 
+function hasRelevantStyleMutation(records: readonly MinimalMutationRecord[]): boolean {
+  for (const rec of records) {
+    if (rec.type === "attributes") return true;
+    const lists = [rec.addedNodes, rec.removedNodes];
+    for (const list of lists) {
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const tag = list[i]?.tagName?.toUpperCase();
+        if (tag === "STYLE" || tag === "LINK") {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 export function updatePrismWebEffects(settings: ObsidianPrismEffectsSettings): void {
-  currentSettings = { ...settings };
-  if (Platform.OS !== "web" || !installed) return;
-  syncDocumentAttributes();
+  const ctrl = getController();
+  if (!ctrl) return;
+  ctrl.settings = { ...settings };
+  if (Platform.OS !== "web" || ctrl.refCount <= 0) return;
+  syncDocumentAttributes(ctrl);
 }
 
 export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): () => void {
-  currentSettings = { ...initial };
   if (Platform.OS !== "web" || typeof document === "undefined") {
     return () => {};
   }
 
-  installed = true;
-  incrementWindowRefCount(document.documentElement);
+  let ctrl = getController();
+  const isFirstInstall = !ctrl || ctrl.refCount <= 0;
+  if (!ctrl) {
+    ctrl = createController(initial);
+  }
+  ctrl.settings = { ...initial };
+  ctrl.refCount += 1;
 
   let styleEl = document.getElementById(STYLE_ELEMENT_ID) as MinimalStyleElement | null;
+  const nextCss = buildWebEffectsCss();
   if (!styleEl) {
     styleEl = document.createElement("style");
     styleEl.id = STYLE_ELEMENT_ID;
     document.head.append(styleEl);
   }
-  styleEl.textContent = buildWebEffectsCss();
+  if (styleEl.textContent !== nextCss) {
+    styleEl.textContent = nextCss;
+  }
 
-  syncDocumentAttributes();
+  if (isFirstInstall) {
+    syncDocumentAttributes(ctrl);
 
-  if (typeof MutationObserver === "function") {
-    activeObserver?.disconnect();
-    const observer = new MutationObserver(() => scheduleSync());
-    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style"],
-    });
-    if (document.body) {
-      observer.observe(document.body, {
+    if (typeof MutationObserver === "function") {
+      ctrl.activeObserver?.disconnect();
+      const activeCtrl = ctrl;
+      const observer = new MutationObserver((records) => {
+        if (hasRelevantStyleMutation(records)) {
+          scheduleSync(activeCtrl);
+        }
+      });
+      // Watch only direct style/link additions in head (ignore <title> characterData churn)
+      observer.observe(document.head, { childList: true });
+      observer.observe(document.documentElement, {
         attributes: true,
         attributeFilter: ["class", "style"],
       });
-      bodyObserver?.disconnect();
-      const bObs = new MutationObserver((records) => scheduleTagChromeElements(records));
-      bObs.observe(document.body, { childList: true, subtree: true });
-      bodyObserver = bObs;
+      if (document.body) {
+        observer.observe(document.body, {
+          attributes: true,
+          attributeFilter: ["class", "style"],
+        });
+        ctrl.bodyObserver?.disconnect();
+        const bObs = new MutationObserver((records) => scheduleTagChromeElements(activeCtrl, records));
+        bObs.observe(document.body, { childList: true, subtree: true });
+        ctrl.bodyObserver = bObs;
+      }
+      ctrl.activeObserver = observer;
     }
-    activeObserver = observer;
+
+    const activeCtrl = ctrl;
+    ctrl.onFocusIn = (event: MinimalFocusEvent) => {
+      setFocusedComposerCard(activeCtrl, findComposerCardFromTarget(event.target));
+    };
+    ctrl.onFocusOut = (event: MinimalFocusEvent) => {
+      if (!activeCtrl.focusedComposerCard) return;
+      if (event.relatedTarget && activeCtrl.focusedComposerCard.contains?.(event.relatedTarget)) {
+        return;
+      }
+      setFocusedComposerCard(activeCtrl, null);
+    };
+    ctrl.onVisibilityChange = () => {
+      syncVisibilityAttribute();
+    };
+    document.addEventListener("focusin", ctrl.onFocusIn, true);
+    document.addEventListener("focusout", ctrl.onFocusOut, true);
+    document.addEventListener("visibilitychange", ctrl.onVisibilityChange, false);
+    setFocusedComposerCard(ctrl, findComposerCardFromTarget(document.activeElement));
+
+    if (typeof matchMedia === "function") {
+      ctrl.colorSchemeQuery = matchMedia("(prefers-color-scheme: dark)");
+      ctrl.onColorSchemeChange = () => scheduleSync(activeCtrl);
+      ctrl.colorSchemeQuery.addEventListener("change", ctrl.onColorSchemeChange);
+    }
+  } else {
+    syncDocumentAttributes(ctrl);
   }
 
-  const onFocusIn = (event: MinimalFocusEvent) => {
-    setFocusedComposerCard(findComposerCardFromTarget(event.target));
-  };
-  const onFocusOut = (event: MinimalFocusEvent) => {
-    if (!focusedComposerCard) return;
-    if (event.relatedTarget && focusedComposerCard.contains?.(event.relatedTarget)) return;
-    setFocusedComposerCard(null);
-  };
-  document.addEventListener("focusin", onFocusIn, true);
-  document.addEventListener("focusout", onFocusOut, true);
-  setFocusedComposerCard(findComposerCardFromTarget(document.activeElement));
-
-  let colorSchemeQuery: MinimalMediaQueryList | null = null;
-  if (typeof matchMedia === "function") {
-    colorSchemeQuery = matchMedia("(prefers-color-scheme: dark)");
-    colorSchemeQuery.addEventListener("change", scheduleSync);
-  }
-
+  let disposedThisHandle = false;
   return () => {
-    installed = false;
-    document.removeEventListener("focusin", onFocusIn, true);
-    document.removeEventListener("focusout", onFocusOut, true);
-    activeObserver?.disconnect();
-    activeObserver = null;
-    bodyObserver?.disconnect();
-    bodyObserver = null;
-    colorSchemeQuery?.removeEventListener("change", scheduleSync);
-    colorSchemeQuery = null;
-    if (scheduledFrame !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(scheduledFrame);
-      scheduledFrame = null;
-    }
-    if (chromeTagTimer !== null && typeof clearTimeout === "function") {
-      clearTimeout(chromeTagTimer);
-      chromeTagTimer = null;
-    }
-    pendingChromeRoots = [];
-    pendingComposerOnly = false;
-    checkedSeamNodes = new WeakSet<MinimalElement>();
+    if (disposedThisHandle) return;
+    disposedThisHandle = true;
 
-    // Multi-host protection: only remove shared window styles and tags when the last host unloads.
-    const remaining = decrementWindowRefCount(document.documentElement);
-    if (remaining > 0) {
-      focusedComposerCard = null;
-      taggedComposerCards.clear();
-      taggedStopCircles.clear();
-      taggedStopGlyphs.clear();
-      taggedSeams.clear();
-      taggedTopHeaders.clear();
+    const current = getController();
+    if (!current) return;
+
+    current.refCount = Math.max(0, current.refCount - 1);
+    // Multi-host protection: keep observers & styles alive until the last host unloads.
+    if (current.refCount > 0) {
       return;
     }
 
-    setFocusedComposerCard(null);
-    for (const card of taggedComposerCards) {
-      card.removeAttribute?.("data-op-composer-card");
+    if (current.onFocusIn) document.removeEventListener("focusin", current.onFocusIn, true);
+    if (current.onFocusOut) document.removeEventListener("focusout", current.onFocusOut, true);
+    if (current.onVisibilityChange) {
+      document.removeEventListener("visibilitychange", current.onVisibilityChange, false);
     }
-    taggedComposerCards.clear();
-    for (const circle of taggedStopCircles) {
-      circle.removeAttribute?.("data-op-stop-circle");
+    if (current.colorSchemeQuery && current.onColorSchemeChange) {
+      current.colorSchemeQuery.removeEventListener("change", current.onColorSchemeChange);
     }
-    taggedStopCircles.clear();
-    for (const glyph of taggedStopGlyphs) {
-      glyph.removeAttribute?.("data-op-stop-glyph");
+    current.activeObserver?.disconnect();
+    current.bodyObserver?.disconnect();
+    if (current.scheduledFrame !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(current.scheduledFrame);
     }
-    taggedStopGlyphs.clear();
-    for (const seam of taggedSeams) {
-      seam.removeAttribute?.("data-op-seam");
+    if (current.chromeTagTimer !== null && typeof clearTimeout === "function") {
+      clearTimeout(current.chromeTagTimer);
     }
-    taggedSeams.clear();
-    for (const header of taggedTopHeaders) {
-      header.removeAttribute?.("data-op-top-header");
+    cancelSeamIdleWork(current);
+
+    setFocusedComposerCard(current, null);
+    current.taggedStopCircles.clear();
+    current.taggedStopGlyphs.clear();
+    current.pendingChromeRoots.clear();
+    current.pendingSeamQueue = [];
+
+    const taggedNodes = document.querySelectorAll(
+      "[data-op-composer-card], [data-op-composer-focused], [data-op-stop-circle], [data-op-stop-glyph], [data-op-seam], [data-op-top-header]",
+    );
+    for (let i = 0; i < taggedNodes.length; i++) {
+      const node = taggedNodes[i];
+      node?.removeAttribute?.("data-op-composer-card");
+      node?.removeAttribute?.("data-op-composer-focused");
+      node?.removeAttribute?.("data-op-stop-circle");
+      node?.removeAttribute?.("data-op-stop-glyph");
+      node?.removeAttribute?.("data-op-seam");
+      node?.removeAttribute?.("data-op-top-header");
     }
-    taggedTopHeaders.clear();
+
     const existing = document.getElementById(STYLE_ELEMENT_ID) as MinimalStyleElement | null;
     existing?.remove();
     clearRootAttributes(document.documentElement);
+    delete (globalThis as Record<PropertyKey, unknown>)[CONTROLLER_KEY];
   };
 }

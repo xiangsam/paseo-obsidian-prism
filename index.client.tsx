@@ -41,13 +41,44 @@ export default function contribute(client: PluginClientContext) {
     );
   }
 
+  const reasoningCache = new WeakMap<
+    object,
+    {
+      text: string;
+      phase: "streaming" | "complete";
+      result: {
+        items: [
+          {
+            type: "plugin";
+            kind: typeof PRISM_THINKING_KIND;
+            version: 1;
+            data: { text: string; phase: "streaming" | "complete" };
+          },
+        ];
+      };
+    }
+  >();
+
   removers.push(
     client.addTimelineTransformer({
       id: PRISM_THINKING_KIND,
       query: { itemType: "reasoning" },
       transform({ item, phase }) {
         if (!isCompactThinkingEnabled()) return undefined;
-        return {
+        const cached = reasoningCache.get(item);
+        if (cached && cached.phase === phase && cached.text === item.text) {
+          return cached.result;
+        }
+        const result: {
+          items: [
+            {
+              type: "plugin";
+              kind: typeof PRISM_THINKING_KIND;
+              version: 1;
+              data: { text: string; phase: "streaming" | "complete" };
+            },
+          ];
+        } = {
           items: [
             {
               type: "plugin",
@@ -57,6 +88,8 @@ export default function contribute(client: PluginClientContext) {
             },
           ],
         };
+        reasoningCache.set(item, { text: item.text, phase, result });
+        return result;
       },
     }),
   );
