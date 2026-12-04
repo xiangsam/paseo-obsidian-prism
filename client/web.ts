@@ -1,0 +1,1253 @@
+import { Platform } from "react-native";
+import {
+  DEFAULT_EFFECTS_SETTINGS,
+  type ObsidianPrismEffectsSettings,
+} from "../shared/effects-settings";
+import {
+  OBSIDIAN_PRISM_PRESETS,
+  type ObsidianPrismPreset,
+  type ObsidianPrismThemeId,
+} from "../shared/themes";
+
+// Minimal ambient DOM types so this plugin typechecks cleanly without "DOM" in tsconfig.json.
+interface MinimalStyleElement {
+  id: string;
+  textContent: string | null;
+  remove(): void;
+}
+
+interface MinimalElement {
+  dataset: Record<string, string | undefined>;
+  style: { getPropertyValue(name: string): string };
+  firstElementChild: MinimalElement | null;
+  lastElementChild: MinimalElement | null;
+  previousElementSibling: MinimalElement | null;
+  nextElementSibling: MinimalElement | null;
+  parentElement: MinimalElement | null;
+  tagName?: string;
+  getAttribute?(name: string): string | null;
+  setAttribute?(name: string, value: string): void;
+  removeAttribute?(name: string): void;
+  closest?(selector: string): MinimalElement | null;
+  querySelector?(selector: string): MinimalElement | null;
+  contains?(other: unknown): boolean;
+}
+
+interface MinimalFocusEvent {
+  target: unknown;
+  relatedTarget: unknown;
+}
+
+interface MinimalComputedStyle {
+  getPropertyValue(name: string): string;
+  backgroundColor: string;
+  borderTopWidth?: string;
+  borderRightWidth?: string;
+  borderBottomWidth?: string;
+  borderLeftWidth?: string;
+  borderTopStyle?: string;
+  borderRightStyle?: string;
+  borderBottomStyle?: string;
+  borderLeftStyle?: string;
+  borderTopColor?: string;
+  borderRightColor?: string;
+  borderBottomColor?: string;
+  borderLeftColor?: string;
+  borderTopLeftRadius?: string;
+  borderBottomLeftRadius?: string;
+}
+
+interface MinimalDocument {
+  documentElement: MinimalElement;
+  body: MinimalElement | null;
+  head: MinimalElement & { append(node: MinimalStyleElement): void };
+  activeElement: MinimalElement | null;
+  getElementById(id: string): MinimalStyleElement | MinimalElement | null;
+  querySelector(selector: string): MinimalElement | null;
+  querySelectorAll(selector: string): ArrayLike<MinimalElement>;
+  createElement(tag: "style"): MinimalStyleElement;
+  addEventListener(type: string, cb: (event: MinimalFocusEvent) => void, capture?: boolean): void;
+  removeEventListener(type: string, cb: (event: MinimalFocusEvent) => void, capture?: boolean): void;
+}
+
+interface MinimalMutationObserver {
+  observe(
+    target: MinimalElement,
+    options: {
+      childList?: boolean;
+      subtree?: boolean;
+      attributes?: boolean;
+      characterData?: boolean;
+      attributeFilter?: string[];
+    },
+  ): void;
+  disconnect(): void;
+}
+
+interface MinimalMediaQueryList {
+  addEventListener(type: "change", cb: () => void): void;
+  removeEventListener(type: "change", cb: () => void): void;
+}
+
+declare const document: MinimalDocument | undefined;
+declare const getComputedStyle: ((el: MinimalElement) => MinimalComputedStyle) | undefined;
+declare const MutationObserver: (new (cb: () => void) => MinimalMutationObserver) | undefined;
+declare const matchMedia: ((query: string) => MinimalMediaQueryList) | undefined;
+declare const requestAnimationFrame: ((cb: () => void) => number) | undefined;
+declare const cancelAnimationFrame: ((id: number) => void) | undefined;
+declare const setTimeout: ((cb: () => void, ms: number) => number) | undefined;
+declare const clearTimeout: ((id: number) => void) | undefined;
+
+const STYLE_ELEMENT_ID = "paseo-obsidian-prism-web-effects";
+
+function parseRgbChannels(raw: string | null | undefined): [number, number, number] | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || trimmed === "transparent" || trimmed === "rgba(0, 0, 0, 0)") return null;
+
+  if (trimmed.startsWith("#")) {
+    const hex = trimmed.slice(1);
+    if (hex.length === 3) {
+      return [
+        Number.parseInt(hex[0] + hex[0], 16),
+        Number.parseInt(hex[1] + hex[1], 16),
+        Number.parseInt(hex[2] + hex[2], 16),
+      ];
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      return [
+        Number.parseInt(hex.slice(0, 2), 16),
+        Number.parseInt(hex.slice(2, 4), 16),
+        Number.parseInt(hex.slice(4, 6), 16),
+      ];
+    }
+    return null;
+  }
+
+  const rgbMatch = /^rgba?\(\s*(\d+)\s*[,\s]\s*(\d+)\s*[,\s]\s*(\d+)/.exec(trimmed);
+  if (!rgbMatch) return null;
+  const r = Number(rgbMatch[1]);
+  const g = Number(rgbMatch[2]);
+  const b = Number(rgbMatch[3]);
+  if (![r, g, b].every((n) => Number.isFinite(n) && n >= 0 && n <= 255)) return null;
+  return [r, g, b];
+}
+
+function normalizeColorToHex(raw: string | null | undefined): string | null {
+  const rgb = parseRgbChannels(raw);
+  if (!rgb) return null;
+  return `#${rgb.map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function isBrightRedColor(raw: string | null | undefined): boolean {
+  const rgb = parseRgbChannels(raw);
+  if (!rgb) return false;
+  const [r, g, b] = rgb;
+  return r >= 165 && r - g >= 60 && r - b >= 60;
+}
+
+function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
+  const { colors, prismSpectrum, specularEdge, barGradient, barGlow, appearance } = preset;
+  const isDark = appearance === "dark";
+  const accent = colors.accent ?? colors.foreground;
+  const glassBase = colors.raised;
+  const shadow = isDark
+    ? "0 16px 40px -12px rgba(0, 0, 0, 0.58), 0 2px 8px -2px rgba(0, 0, 0, 0.38)"
+    : "0 14px 34px -12px rgba(15, 23, 42, 0.16), 0 2px 6px -2px rgba(15, 23, 42, 0.08)";
+  const composerShadow = isDark
+    ? "0 10px 28px -10px rgba(0, 0, 0, 0.65), 0 2px 6px -2px rgba(0, 0, 0, 0.42)"
+    : "0 10px 26px -10px rgba(15, 23, 42, 0.14), 0 2px 6px -2px rgba(15, 23, 42, 0.06)";
+  const specularStrong = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.96)";
+  const sheenTop = isDark ? "rgba(255, 255, 255, 0.045)" : "rgba(255, 255, 255, 0.72)";
+  const pillRing = isDark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.11)";
+  const pillShadow = isDark ? "rgba(0, 0, 0, 0.52)" : "rgba(15, 23, 42, 0.12)";
+  const chipBg = isDark ? "rgba(255, 255, 255, 0.045)" : "rgba(15, 23, 42, 0.04)";
+  const chipHover = isDark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.075)";
+  const chipBorder = isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(15, 23, 42, 0.12)";
+  const borderHover = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.22)";
+  const hairline = isDark ? "rgba(218, 228, 255, 0.085)" : "rgba(15, 23, 42, 0.095)";
+  const hairlineSubtle = isDark ? "rgba(218, 228, 255, 0.055)" : "rgba(15, 23, 42, 0.065)";
+  const stopBg = isDark ? "rgba(214, 108, 102, 0.14)" : "rgba(196, 74, 74, 0.10)";
+  const stopHover = isDark ? "rgba(214, 108, 102, 0.24)" : "rgba(196, 74, 74, 0.17)";
+  const stopBorder = isDark ? "rgba(214, 108, 102, 0.32)" : "rgba(196, 74, 74, 0.28)";
+  const stopBorderHover = isDark ? "rgba(232, 128, 122, 0.52)" : "rgba(196, 74, 74, 0.48)";
+  const stopFg = isDark ? "#E4948E" : "#B84742";
+  const stopGlow = isDark ? "rgba(214, 108, 102, 0.36)" : "rgba(196, 74, 74, 0.24)";
+
+  return `
+html[data-obsidian-prism="${preset.id}"] {
+  --op-p0: ${prismSpectrum[0]};
+  --op-p1: ${prismSpectrum[1]};
+  --op-p2: ${prismSpectrum[2]};
+  --op-p3: ${prismSpectrum[3]};
+  --op-accent: ${accent};
+  --op-accent-55: color-mix(in srgb, ${accent} 55%, transparent);
+  --op-accent-38: color-mix(in srgb, ${accent} 38%, transparent);
+  --op-accent-24: color-mix(in srgb, ${accent} 24%, transparent);
+  --op-accent-14: color-mix(in srgb, ${accent} 14%, transparent);
+  --op-glass-bg: ${glassBase};
+  --op-glass-border: ${colors.border};
+  --op-border-hover: ${borderHover};
+  --op-hairline: ${hairline};
+  --op-hairline-subtle: ${hairlineSubtle};
+  --op-specular: ${specularEdge};
+  --op-specular-strong: ${specularStrong};
+  --op-sheen-top: ${sheenTop};
+  --op-pill-ring: ${pillRing};
+  --op-pill-shadow: ${pillShadow};
+  --op-chip-bg: ${chipBg};
+  --op-chip-hover: ${chipHover};
+  --op-chip-border: ${chipBorder};
+  --op-stop-bg: ${stopBg};
+  --op-stop-hover: ${stopHover};
+  --op-stop-border: ${stopBorder};
+  --op-stop-border-hover: ${stopBorderHover};
+  --op-stop-fg: ${stopFg};
+  --op-stop-glow: ${stopGlow};
+  --op-bar-grad: ${barGradient};
+  --op-bar-glow: ${barGlow};
+  --op-shadow: ${shadow};
+  --op-composer-shadow: ${composerShadow};
+  --op-aura-blend: ${isDark ? "screen" : "normal"};
+  --op-ribbon-opacity: ${isDark ? "0.78" : "0.58"};
+}`;
+}
+
+function buildWebEffectsCss(): string {
+  const presetBlocks = OBSIDIAN_PRISM_PRESETS.map(buildPresetCssVariables).join("\n");
+
+  return `/* Obsidian Prism for Paseo - Desktop & Web visual polish */
+@property --op-prism-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes op-prism-spin {
+  from { --op-prism-angle: 0deg; }
+  to { --op-prism-angle: 360deg; }
+}
+
+@keyframes op-ribbon-flow {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+@keyframes op-aura-breathe {
+  0%, 100% { opacity: var(--op-aura-strength, 0.075); }
+  50% { opacity: calc(var(--op-aura-strength, 0.075) * 1.42); }
+}
+
+@keyframes op-composer-breathe {
+  0%, 100% {
+    box-shadow:
+      inset 0 1px 0 var(--op-specular-strong),
+      0 0 18px -6px var(--op-accent-24),
+      var(--op-composer-shadow);
+  }
+  50% {
+    box-shadow:
+      inset 0 1px 0 var(--op-specular-strong),
+      0 0 26px -4px var(--op-accent-38),
+      var(--op-composer-shadow);
+  }
+}
+
+${presetBlocks}
+
+html[data-obsidian-prism][data-op-ambient="subtle"] {
+  --op-aura-strength: 0.04;
+  --op-ribbon-scale: 0.55;
+}
+
+html[data-obsidian-prism][data-op-ambient="balanced"] {
+  --op-aura-strength: 0.075;
+  --op-ribbon-scale: 0.85;
+}
+
+html[data-obsidian-prism][data-op-ambient="vivid"] {
+  --op-aura-strength: 0.125;
+  --op-ribbon-scale: 1;
+}
+
+/* 1. Optional window top spectral prism ribbon & ambient wash */
+html[data-obsidian-prism][data-op-ribbon="on"][data-op-ambient]:not([data-op-ambient="off"])::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  pointer-events: none;
+  z-index: 99999;
+  opacity: calc(var(--op-ribbon-opacity, 0.75) * var(--op-ribbon-scale, 0.85));
+  background: linear-gradient(
+    90deg,
+    var(--op-p0) 0%,
+    var(--op-p1) 25%,
+    var(--op-p2) 50%,
+    var(--op-p3) 75%,
+    var(--op-p0) 100%
+  );
+  background-size: 200% 100%;
+}
+
+html[data-obsidian-prism][data-op-ribbon="on"][data-op-ambient]:not([data-op-ambient="off"])::after {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 190px;
+  pointer-events: none;
+  z-index: 99998;
+  mix-blend-mode: var(--op-aura-blend, screen);
+  opacity: var(--op-aura-strength, 0.075);
+  background:
+    radial-gradient(46% 145px at 32% 0%, var(--op-p0), transparent 72%),
+    radial-gradient(42% 135px at 56% 0%, var(--op-p1), transparent 74%),
+    radial-gradient(36% 125px at 74% 0%, var(--op-p3), transparent 76%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-obsidian-prism][data-op-ribbon="on"][data-op-anim="on"][data-op-ambient]:not([data-op-ambient="off"])::before {
+    animation: op-ribbon-flow 12s linear infinite;
+  }
+
+  html[data-obsidian-prism][data-op-ribbon="on"][data-op-anim="on"][data-op-ambient]:not([data-op-ambient="off"])::after {
+    animation: op-aura-breathe 9s ease-in-out infinite;
+  }
+}
+
+/* 2. Feathered dividers & unified top header (left sidebar, settings sidebar, right explorer & top chrome) */
+html[data-obsidian-prism][data-op-dividers="on"] [data-testid="sidebar-nav-separator"],
+html[data-obsidian-prism][data-op-dividers="on"] [data-testid="sidebar-footer-separator"] {
+  border-bottom-color: transparent !important;
+  border-image: none !important;
+  height: 1px !important;
+  margin-left: 14px !important;
+  margin-right: 14px !important;
+  margin-top: 3px !important;
+  margin-bottom: 3px !important;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--op-hairline) 24%,
+    var(--op-hairline) 76%,
+    transparent 100%
+  ) !important;
+}
+
+html[data-obsidian-prism][data-op-dividers="on"] [data-op-seam="t"],
+html[data-obsidian-prism][data-op-dividers="on"] [data-op-seam="b"] {
+  border-image-source: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--op-hairline) 14%,
+    var(--op-hairline) 86%,
+    transparent 100%
+  ) !important;
+  border-image-slice: 1 !important;
+}
+
+html[data-obsidian-prism][data-op-dividers="on"] [data-op-seam="l"],
+html[data-obsidian-prism][data-op-dividers="on"] [data-op-seam="r"] {
+  border-image-source: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--op-hairline-subtle) 10%,
+    var(--op-hairline-subtle) 90%,
+    transparent 100%
+  ) !important;
+  border-image-slice: 1 !important;
+}
+
+html[data-obsidian-prism][data-op-dividers="on"] [data-op-top-header="1"] {
+  border-bottom-color: transparent !important;
+  border-image: none !important;
+  box-shadow: none !important;
+}
+
+html[data-obsidian-prism][data-op-dividers="on"] [data-testid="workspace-tabs-row"] {
+  border-image-source: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--op-hairline) 12%,
+    var(--op-hairline) 88%,
+    transparent 100%
+  ) !important;
+  border-image-slice: 1 !important;
+}
+
+/* 3. Frosted glass overlays & popovers */
+html[data-obsidian-prism][data-op-glass="on"] [role="dialog"],
+html[data-obsidian-prism][data-op-glass="on"] [role="menu"],
+html[data-obsidian-prism][data-op-glass="on"] [role="listbox"],
+html[data-obsidian-prism][data-op-glass="on"] [data-testid="combobox-desktop-container"],
+html[data-obsidian-prism][data-op-glass="on"] [data-testid="composer-autocomplete-popover"],
+html[data-obsidian-prism][data-op-glass="on"] [data-testid="command-center-panel"] {
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: inset 0 1px 0 var(--op-specular), var(--op-shadow);
+}
+
+/* 4. Left sidebar glass pills, glowing prism indicator bar & sash glow */
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace-row-"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-global-new-workspace"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-history"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-search"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"] {
+  position: relative;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace-row-"]:hover:not([aria-selected="true"]),
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-global-new-workspace"]:hover:not([aria-selected="true"]),
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-history"]:hover:not([aria-selected="true"]),
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-search"]:hover:not([aria-selected="true"]),
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"]:hover:not([aria-selected="true"]) {
+  box-shadow: inset 0 1px 0 var(--op-specular);
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace-row-"][aria-selected="true"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-global-new-workspace"][aria-selected="true"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-history"][aria-selected="true"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-search"][aria-selected="true"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"][aria-selected="true"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-op-nav-selected="1"] {
+  position: relative;
+  background-image: linear-gradient(175deg, var(--op-sheen-top), transparent 64%) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    inset 0 0 0 1px var(--op-pill-ring),
+    0 4px 14px -6px var(--op-pill-shadow) !important;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace-row-"][aria-selected="true"]::before,
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-history"][aria-selected="true"]::before,
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"][aria-selected="true"]::before,
+html[data-obsidian-prism][data-op-sidebar="on"] [data-op-nav-selected="1"]::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--op-bar-grad);
+  box-shadow: var(--op-bar-glow);
+  pointer-events: none;
+  z-index: 4;
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="workspace-status-indicator-running"],
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="workspace-status-indicator-loading"] {
+  filter: drop-shadow(0 0 6px var(--op-accent-55));
+}
+
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="left-sidebar-resize-handle"]:hover {
+  background: linear-gradient(180deg, transparent 8%, var(--op-accent-38) 50%, transparent 92%) !important;
+  box-shadow: 0 0 10px var(--op-accent-24);
+}
+
+/* 5. Sculpted composer card, tactile selector capsules & restrained glass stop button */
+html[data-obsidian-prism][data-op-composer="on"] [data-op-composer-card="1"] {
+  position: relative !important;
+  background-image: linear-gradient(176deg, var(--op-sheen-top), transparent 46%);
+  box-shadow: inset 0 1px 0 var(--op-specular), var(--op-composer-shadow);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-composer-card="1"]:hover {
+  border-color: var(--op-border-hover);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="combined-model-selector"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="agent-thinking-selector"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="mode-control"] {
+  background: var(--op-chip-bg) !important;
+  border: 1px solid var(--op-chip-border) !important;
+  border-radius: 999px !important;
+  padding-left: 9px !important;
+  padding-right: 9px !important;
+  box-shadow: inset 0 1px 0 var(--op-specular) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="combined-model-selector"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="agent-thinking-selector"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="mode-control"]:hover {
+  background: var(--op-chip-hover) !important;
+  border-color: var(--op-accent-38) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 0 12px -4px var(--op-accent-24) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="combined-model-selector"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="agent-thinking-selector"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="mode-control"]:active {
+  transform: scale(0.97);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="subagents-track-header"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="background-work"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-diff-stat-pill"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-parent-agent-pill"] {
+  box-shadow: inset 0 1px 0 var(--op-specular) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-stop-circle="1"] {
+  background: var(--op-stop-bg) !important;
+  border: 1px solid var(--op-stop-border) !important;
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 var(--op-specular),
+    0 2px 10px -4px rgba(0, 0, 0, 0.42) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-stop-circle="1"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] button:hover [data-op-stop-circle="1"] {
+  background: var(--op-stop-hover) !important;
+  border-color: var(--op-stop-border-hover) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 0 14px -4px var(--op-stop-glow) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-stop-circle="1"]:active,
+html[data-obsidian-prism][data-op-composer="on"] button:active [data-op-stop-circle="1"] {
+  transform: scale(0.94);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-stop-circle="1"] svg {
+  width: 11px !important;
+  height: 11px !important;
+  color: var(--op-stop-fg) !important;
+  fill: var(--op-stop-fg) !important;
+  stroke: var(--op-stop-fg) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-stop-circle="1"] svg * {
+  fill: var(--op-stop-fg) !important;
+  stroke: var(--op-stop-fg) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-stop-glyph="1"] {
+  background-color: var(--op-stop-fg) !important;
+  transform: scale(0.84);
+}
+
+/* 6. Focus aura, rotating spectral composer rim, selection & scrollbars */
+html[data-obsidian-prism][data-op-focus="on"] ::selection {
+  background: var(--op-accent-24);
+  color: inherit;
+}
+
+html[data-obsidian-prism][data-op-focus="on"] textarea,
+html[data-obsidian-prism][data-op-focus="on"] input,
+html[data-obsidian-prism][data-op-focus="on"] [contenteditable="true"] {
+  caret-color: var(--op-accent);
+}
+
+html[data-obsidian-prism][data-op-focus="on"] [data-testid="message-input-root"] textarea,
+html[data-obsidian-prism][data-op-focus="on"] [data-testid="message-input-root"] textarea:focus,
+html[data-obsidian-prism][data-op-focus="on"] [data-testid="message-input-root"] textarea:focus-visible,
+html[data-obsidian-prism][data-op-focus="on"] [data-composer-input],
+html[data-obsidian-prism][data-op-focus="on"] [data-composer-input]:focus,
+html[data-obsidian-prism][data-op-focus="on"] [data-composer-input]:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+html[data-obsidian-prism][data-op-focus="on"] [data-op-composer-focused="1"] {
+  position: relative !important;
+  border-color: transparent !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 0 20px -6px var(--op-accent-24),
+    var(--op-composer-shadow) !important;
+}
+
+html[data-obsidian-prism][data-op-focus="on"] [data-op-composer-focused="1"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 6;
+  background: conic-gradient(
+    from var(--op-prism-angle),
+    var(--op-p0),
+    var(--op-p1) 24%,
+    var(--op-p2) 48%,
+    var(--op-p3) 72%,
+    var(--op-accent) 88%,
+    var(--op-p0)
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  opacity: 0.9;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-obsidian-prism][data-op-focus="on"][data-op-anim="on"] [data-op-composer-focused="1"] {
+    animation: op-composer-breathe 4.4s ease-in-out infinite;
+  }
+
+  html[data-obsidian-prism][data-op-focus="on"][data-op-anim="on"] [data-op-composer-focused="1"]::before {
+    animation: op-prism-spin 6.5s linear infinite;
+  }
+}
+
+html[data-obsidian-prism][data-op-focus="on"] input:focus-visible,
+html[data-obsidian-prism][data-op-focus="on"] textarea:not([data-composer-input]):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px var(--op-accent-38), 0 0 0 3px var(--op-accent-14);
+}
+
+html[data-obsidian-prism][data-op-focus="on"] button:focus-visible,
+html[data-obsidian-prism][data-op-focus="on"] [role="button"]:focus-visible,
+html[data-obsidian-prism][data-op-focus="on"] a:focus-visible {
+  outline: 2px solid var(--op-accent-38);
+  outline-offset: 2px;
+}
+
+html[data-obsidian-prism][data-op-focus="on"] *::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--op-accent) 62%, transparent);
+  background-clip: content-box;
+}
+
+/* 7. Typography & code font refinement */
+html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+html[data-obsidian-prism][data-op-font="obsidian"] {
+  --font-family-ui: "Google Sans Flex", "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif;
+  --font-family-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", "Fira Code", "Noto Sans Mono CJK SC", ui-monospace, monospace;
+}
+
+html[data-obsidian-prism][data-op-font="editorial"] {
+  --font-family-ui: "BearSansUI", "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif;
+  --font-family-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", "Noto Sans Mono CJK SC", ui-monospace, monospace;
+}
+
+html[data-obsidian-prism][data-op-font="mono"] {
+  --font-family-ui: "SF Mono", "JetBrains Mono", "Cascadia Code", "Noto Sans Mono CJK SC", "PingFang SC", ui-monospace, monospace;
+  --font-family-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", "Noto Sans Mono CJK SC", ui-monospace, monospace;
+}
+
+html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) body {
+  font-family: var(--font-family-ui);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) [data-testid^="sidebar-workspace-title-"] {
+  letter-spacing: -0.008em;
+}
+
+html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) [data-testid^="sidebar-workspace-row-"] {
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) code,
+html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) pre,
+html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) [data-paseo-markdown-tag="pre"],
+html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) [data-paseo-markdown-tag="code"] {
+  font-family: var(--font-family-mono) !important;
+}
+
+html[data-obsidian-prism][data-op-ligatures="on"] code,
+html[data-obsidian-prism][data-op-ligatures="on"] pre,
+html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="pre"],
+html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code"] {
+  font-variant-ligatures: contextual;
+  font-feature-settings: "calt" 1, "liga" 1;
+}
+
+/* 8. Smooth micro-transitions */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-obsidian-prism][data-op-motion="on"] button,
+  html[data-obsidian-prism][data-op-motion="on"] [role="button"],
+  html[data-obsidian-prism][data-op-motion="on"] [role="menuitem"],
+  html[data-obsidian-prism][data-op-motion="on"] [role="option"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-op-composer-card="1"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="combined-model-selector"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="agent-thinking-selector"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="mode-control"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid^="sidebar-workspace-row-"],
+  html[data-obsidian-prism][data-op-motion="on"] input {
+    transition:
+      box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 120ms cubic-bezier(0.34, 1.4, 0.64, 1);
+  }
+}
+`;
+}
+
+function readTokenHex(elements: readonly MinimalElement[], prop: string): string | null {
+  if (typeof getComputedStyle !== "function") return null;
+  for (const el of elements) {
+    const style = getComputedStyle(el);
+    const val = normalizeColorToHex(style.getPropertyValue(prop));
+    if (val) return val;
+  }
+  return null;
+}
+
+function detectActiveObsidianPreset(): ObsidianPrismThemeId | null {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return null;
+
+  const candidates: MinimalElement[] = [document.documentElement];
+  if (document.body) candidates.push(document.body);
+  const rootEl = document.getElementById("root") as MinimalElement | null;
+  if (rootEl && "style" in rootEl) {
+    candidates.push(rootEl);
+    if (rootEl.firstElementChild) candidates.push(rootEl.firstElementChild);
+  }
+
+  const surface0 =
+    readTokenHex(candidates, "--colors-surface0") ??
+    (document.body ? normalizeColorToHex(getComputedStyle(document.body).backgroundColor) : null);
+  const accent = readTokenHex(candidates, "--colors-accent");
+  const sidebar = readTokenHex(candidates, "--colors-surface-sidebar");
+
+  for (const preset of OBSIDIAN_PRISM_PRESETS) {
+    const bgMatch = surface0 === preset.colors.background.toLowerCase();
+    const accentMatch = accent === (preset.colors.accent ?? "").toLowerCase();
+    const sidebarMatch = sidebar === (preset.colors.sidebar ?? "").toLowerCase();
+
+    if (bgMatch && (accentMatch || sidebarMatch || (!accent && !sidebar))) {
+      return preset.id;
+    }
+  }
+
+  return null;
+}
+
+let currentSettings: ObsidianPrismEffectsSettings = { ...DEFAULT_EFFECTS_SETTINGS };
+let activeObserver: MinimalMutationObserver | null = null;
+let bodyObserver: MinimalMutationObserver | null = null;
+let scheduledFrame: number | null = null;
+let chromeTagTimer: number | null = null;
+let focusedComposerCard: MinimalElement | null = null;
+const taggedComposerCards = new Set<MinimalElement>();
+const taggedTopHeaders = new Set<MinimalElement>();
+const taggedSeams = new Set<MinimalElement>();
+const taggedNavSelected = new Set<MinimalElement>();
+const taggedStopCircles = new Set<MinimalElement>();
+const taggedStopGlyphs = new Set<MinimalElement>();
+let activePresetId: ObsidianPrismThemeId | null = null;
+let installed = false;
+
+function findComposerCardFromTextarea(el: MinimalElement | null): MinimalElement | null {
+  if (!el || typeof el.closest !== "function") return null;
+  const root = el.closest('[data-testid="message-input-root"]');
+  if (!root) return null;
+
+  for (
+    let child: MinimalElement = el, box = el.parentElement;
+    box && box !== root;
+    child = box, box = box.parentElement
+  ) {
+    if (box.lastElementChild !== child && box.lastElementChild?.querySelector?.("button")) {
+      return box;
+    }
+  }
+  return root;
+}
+
+function findComposerCardFromTarget(target: unknown): MinimalElement | null {
+  const el = target as MinimalElement | null;
+  if (!el || typeof el.closest !== "function") return null;
+  const tag = el.tagName?.toUpperCase();
+  if (tag !== "TEXTAREA" && el.getAttribute?.("data-composer-input") === null) return null;
+  return findComposerCardFromTextarea(el);
+}
+
+function markBorderedHeaderDescendants(node: MinimalElement | null, depth = 0): void {
+  if (!node || depth > 3 || typeof getComputedStyle !== "function") return;
+  const cs = getComputedStyle(node);
+  const bw = Number.parseFloat(cs.borderBottomWidth ?? "0");
+  if (bw > 0 && cs.borderBottomStyle !== "none") {
+    if (!taggedTopHeaders.has(node)) {
+      node.setAttribute?.("data-op-top-header", "1");
+      taggedTopHeaders.add(node);
+    }
+  }
+  let child = node.firstElementChild;
+  let guard = 0;
+  while (child && guard < 4) {
+    markBorderedHeaderDescendants(child, depth + 1);
+    child = child.nextElementSibling ?? null;
+    guard++;
+  }
+}
+
+function findRedCircleInside(node: MinimalElement | null, depth = 0): MinimalElement | null {
+  if (!node || depth > 3 || typeof getComputedStyle !== "function") return null;
+  if (node.getAttribute?.("data-op-stop-circle") === "1") return node;
+  if (isBrightRedColor(getComputedStyle(node).backgroundColor)) return node;
+  let child = node.firstElementChild;
+  let guard = 0;
+  while (child && guard < 4) {
+    const found = findRedCircleInside(child, depth + 1);
+    if (found) return found;
+    child = child.nextElementSibling ?? null;
+    guard++;
+  }
+  return null;
+}
+
+function isStopButtonWrapper(btn: MinimalElement): boolean {
+  const label = (btn.getAttribute?.("aria-label") ?? "").toLowerCase();
+  const testId = (btn.getAttribute?.("data-testid") ?? "").toLowerCase();
+  return (
+    label.includes("stop") ||
+    label.includes("停止") ||
+    label.includes("终止") ||
+    label.includes("abort") ||
+    testId.includes("stop")
+  );
+}
+
+function isNearWhiteColor(raw: string | null | undefined): boolean {
+  const rgb = parseRgbChannels(raw);
+  if (!rgb) return false;
+  return rgb[0] >= 220 && rgb[1] >= 220 && rgb[2] >= 220;
+}
+
+function findStopCircleTarget(btn: MinimalElement): MinimalElement | null {
+  const isStopLabeled = isStopButtonWrapper(btn);
+  const redEl = findRedCircleInside(btn);
+  if (redEl) {
+    // If React reused a previously tagged button for Send/Voice, verify it's still Stop.
+    if (redEl.getAttribute?.("data-op-stop-circle") === "1" && !isStopLabeled) {
+      const hasSquare = Boolean(redEl.querySelector?.("svg rect")) ||
+        Boolean(redEl.firstElementChild?.getAttribute?.("data-op-stop-glyph") === "1");
+      if (!hasSquare) return null;
+    }
+    return redEl;
+  }
+  // Fallback: labeled Stop button whose circle child is firstElementChild
+  if (isStopLabeled) {
+    return btn.firstElementChild ?? btn;
+  }
+  return null;
+}
+
+function colorsClose(a: [number, number, number], b: [number, number, number]): boolean {
+  return (
+    Math.abs(a[0] - b[0]) <= 18 &&
+    Math.abs(a[1] - b[1]) <= 18 &&
+    Math.abs(a[2] - b[2]) <= 18
+  );
+}
+
+function classifySingleBorderSeam(
+  el: MinimalElement,
+  themeBorderRgb: [number, number, number],
+): "t" | "b" | "l" | "r" | null {
+  if (typeof getComputedStyle !== "function") return null;
+  if (el.getAttribute?.("data-op-top-header") === "1") return null;
+  if (el.closest?.('pre, code, table, .xterm, [data-paseo-markdown-tag="pre"], [data-testid="message-input-root"]')) {
+    return null;
+  }
+
+  const cs = getComputedStyle(el);
+  const tlRadius = Number.parseFloat(cs.borderTopLeftRadius ?? "0");
+  const blRadius = Number.parseFloat(cs.borderBottomLeftRadius ?? "0");
+  if (tlRadius > 0 || blRadius > 0) return null;
+
+  const sides: Array<{ key: "t" | "r" | "b" | "l"; w: number; s: string; c: string }> = [
+    {
+      key: "t",
+      w: Number.parseFloat(cs.borderTopWidth ?? "0"),
+      s: cs.borderTopStyle ?? "none",
+      c: cs.borderTopColor ?? "",
+    },
+    {
+      key: "r",
+      w: Number.parseFloat(cs.borderRightWidth ?? "0"),
+      s: cs.borderRightStyle ?? "none",
+      c: cs.borderRightColor ?? "",
+    },
+    {
+      key: "b",
+      w: Number.parseFloat(cs.borderBottomWidth ?? "0"),
+      s: cs.borderBottomStyle ?? "none",
+      c: cs.borderBottomColor ?? "",
+    },
+    {
+      key: "l",
+      w: Number.parseFloat(cs.borderLeftWidth ?? "0"),
+      s: cs.borderLeftStyle ?? "none",
+      c: cs.borderLeftColor ?? "",
+    },
+  ];
+
+  const active = sides.filter((side) => side.w > 0 && side.w <= 1.5 && side.s !== "none");
+  if (active.length !== 1) return null;
+
+  const only = active[0];
+  if (!only) return null;
+  const rgb = parseRgbChannels(only.c);
+  if (!rgb || !colorsClose(rgb, themeBorderRgb)) return null;
+  return only.key;
+}
+
+function tagChromeElements(): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+
+  // 1. Composer cards
+  const textareas = document.querySelectorAll('[data-testid="message-input-root"] textarea');
+  for (let i = 0; i < textareas.length; i++) {
+    const card = findComposerCardFromTextarea(textareas[i] ?? null);
+    if (card && !taggedComposerCards.has(card)) {
+      card.setAttribute?.("data-op-composer-card", "1");
+      taggedComposerCards.add(card);
+    }
+  }
+
+  // 2. Composer stop buttons: target ONLY the actual circular inner element, never outer square wrappers
+  const composerButtons = document.querySelectorAll(
+    '[data-testid="message-input-root"] button, [data-testid="message-input-root"] [role="button"]',
+  );
+  const seenStopCircles = new Set<MinimalElement>();
+  const seenStopGlyphs = new Set<MinimalElement>();
+  for (let i = 0; i < composerButtons.length; i++) {
+    const btn = composerButtons[i];
+    if (!btn) continue;
+    const circle = findStopCircleTarget(btn);
+    if (!circle) continue;
+    seenStopCircles.add(circle);
+    if (!taggedStopCircles.has(circle)) {
+      circle.setAttribute?.("data-op-stop-circle", "1");
+      taggedStopCircles.add(circle);
+    }
+    const inner = circle.firstElementChild;
+    if (
+      inner &&
+      inner.tagName?.toUpperCase() === "DIV" &&
+      !inner.querySelector?.("svg") &&
+      typeof getComputedStyle === "function" &&
+      (inner.getAttribute?.("data-op-stop-glyph") === "1" ||
+        isNearWhiteColor(getComputedStyle(inner).backgroundColor))
+    ) {
+      seenStopGlyphs.add(inner);
+      if (!taggedStopGlyphs.has(inner)) {
+        inner.setAttribute?.("data-op-stop-glyph", "1");
+        taggedStopGlyphs.add(inner);
+      }
+    }
+  }
+  for (const prev of Array.from(taggedStopCircles)) {
+    if (!seenStopCircles.has(prev)) {
+      prev.removeAttribute?.("data-op-stop-circle");
+      taggedStopCircles.delete(prev);
+    }
+  }
+  for (const prev of Array.from(taggedStopGlyphs)) {
+    if (!seenStopGlyphs.has(prev)) {
+      prev.removeAttribute?.("data-op-stop-glyph");
+      taggedStopGlyphs.delete(prev);
+    }
+  }
+
+  // 3. Top workspace header directly preceding the tab rail inside each workspace pane
+  const tabRows = document.querySelectorAll('[data-testid="workspace-tabs-row"]');
+  for (let i = 0; i < tabRows.length; i++) {
+    const row = tabRows[i];
+    const pane = row?.closest?.('[data-testid^="workspace-pane-"]') ?? null;
+    if (!row || !pane) continue;
+    let cur: MinimalElement | null = row;
+    while (cur && cur.parentElement && cur.parentElement !== pane) {
+      if (cur.previousElementSibling) {
+        markBorderedHeaderDescendants(cur.previousElementSibling);
+      }
+      cur = cur.parentElement;
+    }
+    if (cur?.previousElementSibling) {
+      markBorderedHeaderDescendants(cur.previousElementSibling);
+    }
+  }
+
+  // 4. Universal feathered seams across left sidebar, settings sidebar, and right explorer/changes sidebar
+  const activePreset = OBSIDIAN_PRISM_PRESETS.find((p) => p.id === activePresetId);
+  const themeBorderRgb = activePreset ? parseRgbChannels(activePreset.colors.border) : null;
+  if (themeBorderRgb && currentSettings.softDividers) {
+    const divs = document.querySelectorAll("div");
+    const seenSeams = new Set<MinimalElement>();
+    for (let i = 0; i < divs.length; i++) {
+      const div = divs[i];
+      if (!div) continue;
+      const seam = classifySingleBorderSeam(div, themeBorderRgb);
+      if (!seam) continue;
+      seenSeams.add(div);
+      if (div.getAttribute?.("data-op-seam") !== seam) {
+        div.setAttribute?.("data-op-seam", seam);
+      }
+      taggedSeams.add(div);
+    }
+    for (const prev of Array.from(taggedSeams)) {
+      if (!seenSeams.has(prev)) {
+        prev.removeAttribute?.("data-op-seam");
+        taggedSeams.delete(prev);
+      }
+    }
+  }
+
+  // 5. Settings sidebar selected row pill + prism bar (matching main left sidebar)
+  const seenNav = new Set<MinimalElement>();
+  const selectedRows = document.querySelectorAll(
+    '[data-testid^="settings-"] [aria-selected="true"], [data-testid^="settings-"][aria-selected="true"], [role="navigation"] [aria-selected="true"]',
+  );
+  for (let i = 0; i < selectedRows.length; i++) {
+    const row = selectedRows[i];
+    if (!row || row.closest?.('[data-testid="workspace-tabs-row"]')) continue;
+    seenNav.add(row);
+    if (!taggedNavSelected.has(row)) {
+      row.setAttribute?.("data-op-nav-selected", "1");
+      taggedNavSelected.add(row);
+    }
+  }
+  for (const prev of Array.from(taggedNavSelected)) {
+    if (!seenNav.has(prev)) {
+      prev.removeAttribute?.("data-op-nav-selected");
+      taggedNavSelected.delete(prev);
+    }
+  }
+}
+
+function scheduleTagChromeElements(): void {
+  if (chromeTagTimer !== null || typeof setTimeout !== "function") return;
+  chromeTagTimer = setTimeout(() => {
+    chromeTagTimer = null;
+    tagChromeElements();
+  }, 120);
+}
+
+function setFocusedComposerCard(next: MinimalElement | null): void {
+  if (next && !taggedComposerCards.has(next)) {
+    next.setAttribute?.("data-op-composer-card", "1");
+    taggedComposerCards.add(next);
+  }
+  if (focusedComposerCard === next) return;
+  focusedComposerCard?.removeAttribute?.("data-op-composer-focused");
+  focusedComposerCard = next;
+  focusedComposerCard?.setAttribute?.("data-op-composer-focused", "1");
+}
+
+function clearRootAttributes(root: MinimalElement): void {
+  delete root.dataset.obsidianPrism;
+  delete root.dataset.opRibbon;
+  delete root.dataset.opAmbient;
+  delete root.dataset.opAnim;
+  delete root.dataset.opDividers;
+  delete root.dataset.opGlass;
+  delete root.dataset.opFocus;
+  delete root.dataset.opSidebar;
+  delete root.dataset.opComposer;
+  delete root.dataset.opMotion;
+  delete root.dataset.opFont;
+  delete root.dataset.opLigatures;
+}
+
+function incrementWindowRefCount(root: MinimalElement): number {
+  const prev = Number.parseInt(root.dataset.opRefcount ?? "0", 10);
+  const next = (Number.isFinite(prev) && prev > 0 ? prev : 0) + 1;
+  root.dataset.opRefcount = String(next);
+  return next;
+}
+
+function decrementWindowRefCount(root: MinimalElement): number {
+  const prev = Number.parseInt(root.dataset.opRefcount ?? "1", 10);
+  const next = Math.max(0, (Number.isFinite(prev) && prev > 0 ? prev : 1) - 1);
+  if (next > 0) {
+    root.dataset.opRefcount = String(next);
+  } else {
+    delete root.dataset.opRefcount;
+  }
+  return next;
+}
+
+function syncDocumentAttributes(): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+  const root = document.documentElement;
+
+  if (!currentSettings.effectsEnabled) {
+    activePresetId = null;
+    clearRootAttributes(root);
+    return;
+  }
+
+  const detected = detectActiveObsidianPreset();
+  activePresetId = detected;
+  if (!detected) {
+    clearRootAttributes(root);
+    return;
+  }
+
+  root.dataset.obsidianPrism = detected;
+  root.dataset.opRibbon = currentSettings.topRibbon ? "on" : "off";
+  root.dataset.opAmbient = currentSettings.ambientIntensity;
+  root.dataset.opAnim = currentSettings.animatedPrism ? "on" : "off";
+  root.dataset.opDividers = currentSettings.softDividers ? "on" : "off";
+  root.dataset.opGlass = currentSettings.glassBlur ? "on" : "off";
+  root.dataset.opFocus = currentSettings.prismFocus ? "on" : "off";
+  root.dataset.opSidebar = currentSettings.sidebarPolish ? "on" : "off";
+  root.dataset.opComposer = currentSettings.composerPolish ? "on" : "off";
+  root.dataset.opMotion = currentSettings.smoothTransitions ? "on" : "off";
+  root.dataset.opFont = currentSettings.fontPreset;
+  root.dataset.opLigatures = currentSettings.codeLigatures ? "on" : "off";
+  tagChromeElements();
+}
+
+function scheduleSync(): void {
+  if (scheduledFrame !== null) return;
+  if (typeof requestAnimationFrame === "function") {
+    scheduledFrame = requestAnimationFrame(() => {
+      scheduledFrame = null;
+      syncDocumentAttributes();
+    });
+  } else {
+    syncDocumentAttributes();
+  }
+}
+
+export function updatePrismWebEffects(settings: ObsidianPrismEffectsSettings): void {
+  currentSettings = { ...settings };
+  if (Platform.OS !== "web" || !installed) return;
+  syncDocumentAttributes();
+}
+
+export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): () => void {
+  currentSettings = { ...initial };
+  if (Platform.OS !== "web" || typeof document === "undefined") {
+    return () => {};
+  }
+
+  installed = true;
+  incrementWindowRefCount(document.documentElement);
+
+  let styleEl = document.getElementById(STYLE_ELEMENT_ID) as MinimalStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement("style");
+    styleEl.id = STYLE_ELEMENT_ID;
+    document.head.append(styleEl);
+  }
+  styleEl.textContent = buildWebEffectsCss();
+
+  syncDocumentAttributes();
+
+  if (typeof MutationObserver === "function") {
+    activeObserver?.disconnect();
+    const observer = new MutationObserver(() => scheduleSync());
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style"],
+    });
+    if (document.body) {
+      observer.observe(document.body, {
+        attributes: true,
+        attributeFilter: ["class", "style"],
+      });
+      bodyObserver?.disconnect();
+      const bObs = new MutationObserver(() => scheduleTagChromeElements());
+      bObs.observe(document.body, { childList: true, subtree: true });
+      bodyObserver = bObs;
+    }
+    activeObserver = observer;
+  }
+
+  const onFocusIn = (event: MinimalFocusEvent) => {
+    setFocusedComposerCard(findComposerCardFromTarget(event.target));
+  };
+  const onFocusOut = (event: MinimalFocusEvent) => {
+    if (!focusedComposerCard) return;
+    if (event.relatedTarget && focusedComposerCard.contains?.(event.relatedTarget)) return;
+    setFocusedComposerCard(null);
+  };
+  document.addEventListener("focusin", onFocusIn, true);
+  document.addEventListener("focusout", onFocusOut, true);
+  setFocusedComposerCard(findComposerCardFromTarget(document.activeElement));
+
+  let colorSchemeQuery: MinimalMediaQueryList | null = null;
+  if (typeof matchMedia === "function") {
+    colorSchemeQuery = matchMedia("(prefers-color-scheme: dark)");
+    colorSchemeQuery.addEventListener("change", scheduleSync);
+  }
+
+  return () => {
+    installed = false;
+    document.removeEventListener("focusin", onFocusIn, true);
+    document.removeEventListener("focusout", onFocusOut, true);
+    activeObserver?.disconnect();
+    activeObserver = null;
+    bodyObserver?.disconnect();
+    bodyObserver = null;
+    colorSchemeQuery?.removeEventListener("change", scheduleSync);
+    colorSchemeQuery = null;
+    if (scheduledFrame !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(scheduledFrame);
+      scheduledFrame = null;
+    }
+    if (chromeTagTimer !== null && typeof clearTimeout === "function") {
+      clearTimeout(chromeTagTimer);
+      chromeTagTimer = null;
+    }
+
+    // Multi-host protection: only remove shared window styles and tags when the last host unloads.
+    const remaining = decrementWindowRefCount(document.documentElement);
+    if (remaining > 0) {
+      focusedComposerCard = null;
+      taggedComposerCards.clear();
+      taggedStopCircles.clear();
+      taggedStopGlyphs.clear();
+      taggedSeams.clear();
+      taggedNavSelected.clear();
+      taggedTopHeaders.clear();
+      return;
+    }
+
+    setFocusedComposerCard(null);
+    for (const card of taggedComposerCards) {
+      card.removeAttribute?.("data-op-composer-card");
+    }
+    taggedComposerCards.clear();
+    for (const circle of taggedStopCircles) {
+      circle.removeAttribute?.("data-op-stop-circle");
+    }
+    taggedStopCircles.clear();
+    for (const glyph of taggedStopGlyphs) {
+      glyph.removeAttribute?.("data-op-stop-glyph");
+    }
+    taggedStopGlyphs.clear();
+    for (const seam of taggedSeams) {
+      seam.removeAttribute?.("data-op-seam");
+    }
+    taggedSeams.clear();
+    for (const nav of taggedNavSelected) {
+      nav.removeAttribute?.("data-op-nav-selected");
+    }
+    taggedNavSelected.clear();
+    for (const header of taggedTopHeaders) {
+      header.removeAttribute?.("data-op-top-header");
+    }
+    taggedTopHeaders.clear();
+    const existing = document.getElementById(STYLE_ELEMENT_ID) as MinimalStyleElement | null;
+    existing?.remove();
+    clearRootAttributes(document.documentElement);
+  };
+}

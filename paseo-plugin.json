@@ -1,0 +1,8 @@
+{
+  "id": "paseo-obsidian-prism",
+  "name": "Obsidian Prism",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.1"
+  }
+}
