@@ -287,6 +287,24 @@ function buildWebEffectsCss(): string {
   100% { background-position: -15% 50%; }
 }
 
+@keyframes op-butterfly-flutter {
+  0%, 100% {
+    transform: perspective(64px) rotateY(0deg) rotateZ(0deg) scaleX(1) scaleY(1) translateY(0px);
+  }
+  22% {
+    transform: perspective(64px) rotateY(46deg) rotateZ(-6deg) scaleX(0.76) scaleY(1.06) translateY(-1.1px);
+  }
+  42% {
+    transform: perspective(64px) rotateY(8deg) rotateZ(2deg) scaleX(0.96) scaleY(0.98) translateY(0.2px);
+  }
+  64% {
+    transform: perspective(64px) rotateY(54deg) rotateZ(-8deg) scaleX(0.70) scaleY(1.08) translateY(-1.5px);
+  }
+  84% {
+    transform: perspective(64px) rotateY(12deg) rotateZ(1deg) scaleX(0.95) scaleY(0.99) translateY(-0.2px);
+  }
+}
+
 @keyframes op-aura-breathe {
   0%, 100% { opacity: var(--op-aura-strength, 0.075); }
   50% { opacity: calc(var(--op-aura-strength, 0.075) * 1.42); }
@@ -946,7 +964,8 @@ html[data-obsidian-prism][data-op-hidden="1"]::after,
 html[data-obsidian-prism][data-op-hidden="1"] [data-op-composer-focused="1"]::before,
 html[data-obsidian-prism][data-op-hidden="1"] [data-op-composer-focused="1"]::after,
 html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-line"],
-html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-label"] {
+html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-thinking-streaming"] [data-testid="op-thinking-label"],
+html[data-obsidian-prism][data-op-hidden="1"] [data-testid="op-butterfly-flap"] {
   animation-play-state: paused !important;
 }
 
@@ -1187,6 +1206,12 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
     opacity: 1 !important;
     -webkit-text-fill-color: transparent !important;
     color: transparent !important;
+  }
+
+  html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-butterfly-flap"] {
+    transform-origin: 48% 58%;
+    will-change: transform;
+    animation: op-butterfly-flutter 1.35s ease-in-out infinite;
   }
 
   html[data-obsidian-prism][data-op-anim="on"] [data-testid="op-thinking-streaming"] svg {
