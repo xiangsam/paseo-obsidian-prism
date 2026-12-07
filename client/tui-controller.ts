@@ -115,17 +115,27 @@ export function createTuiHandoffController(
       workspaceId: string,
       terminalTab: PluginLayoutTab,
       terminalId: string,
-      agentId: string,
+      agentId?: string,
     ) {
       if (busyWorkspaces.has(workspaceId)) return;
       busyWorkspaces.add(workspaceId);
       controllers.get(workspaceId)?.refreshButton();
 
       try {
-        const res = await client.rpc(returnToChatRpc, { terminalId, agentId });
+        const res = await client.rpc(returnToChatRpc, {
+          workspaceId,
+          terminalId,
+          ...(agentId ? { agentId } : {}),
+        });
+        if (!res.ok) {
+          // Leave terminal untouched when no CLI session was detected in a plain shell.
+          return;
+        }
         clearTerminalHandoff(terminalId);
 
         const resolvedAgentId = res.agentId ?? agentId;
+        if (!resolvedAgentId) return;
+
         const layout = client.workspaceLayout(workspaceId);
         const placement = terminalTab.paneId
           ? ({ type: "pane", paneId: terminalTab.paneId } as const)
@@ -152,19 +162,17 @@ export function createTuiHandoffController(
       ) {
         const terminalId = focused.params.terminalId;
         const mappedAgentId = getAgentForTerminal(terminalId);
-        if (mappedAgentId) {
-          return {
-            title: msg("tui_toggleToChatTitle"),
-            label: msg("tui_toggleToChat"),
-            icon: "MessageSquare" as const,
-            disabled: busy,
-            behavior: {
-              kind: "action" as const,
-              onPress: () =>
-                void switchTuiTabBackToChat(workspaceId, focused, terminalId, mappedAgentId),
-            },
-          };
-        }
+        return {
+          title: msg("tui_toggleToChatTitle"),
+          label: msg("tui_toggleToChat"),
+          icon: "MessageSquare" as const,
+          disabled: busy,
+          behavior: {
+            kind: "action" as const,
+            onPress: () =>
+              void switchTuiTabBackToChat(workspaceId, focused, terminalId, mappedAgentId),
+          },
+        };
       }
 
       if (focused?.panelId === "paseo/agent" && typeof focused.params.agentId === "string") {
@@ -307,14 +315,12 @@ export function createTuiHandoffController(
       ) {
         const terminalId = focused.params.terminalId;
         const mappedAgentId = getAgentForTerminal(terminalId);
-        if (mappedAgentId) {
-          await switchTuiTabBackToChat(
-            context.workspace.id,
-            focused,
-            terminalId,
-            mappedAgentId,
-          );
-        }
+        await switchTuiTabBackToChat(
+          context.workspace.id,
+          focused,
+          terminalId,
+          mappedAgentId,
+        );
       }
     }
 

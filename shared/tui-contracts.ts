@@ -74,10 +74,13 @@ export const returnToChatRpc = defineRpc({
   input: z.object({
     terminalId: z.string().min(1),
     agentId: z.string().optional(),
+    workspaceId: z.string().optional(),
   }),
   output: z.object({
     ok: z.boolean(),
     agentId: z.string().optional(),
+    provider: z.string().optional(),
+    imported: z.boolean().optional(),
     error: z.string().optional(),
   }),
 });

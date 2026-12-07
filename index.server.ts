@@ -13,6 +13,7 @@ import {
 } from "./shared/tui-contracts";
 import { detectRexAvailable, launchTuiSession, resolveHerdrBin } from "./server/tui-launcher";
 import { resolveAgentTuiInfo, resolveSingleAgentTuiInfo } from "./server/tui-session-resolver";
+import { promoteTerminalSessionToChat } from "./server/tui-terminal-importer";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(obsidianPrismEffectsSettings);
@@ -95,32 +96,37 @@ export default function contribute(server: PluginServerContext) {
     }
   });
 
-  server.handle(returnToChatRpc, async ({ terminalId, agentId }, { paseo }) => {
+  server.handle(returnToChatRpc, async ({ terminalId, agentId, workspaceId }, { paseo }) => {
     const mapped = terminalToAgent.get(terminalId);
     const resolvedAgentId = agentId ?? mapped?.agentId;
     terminalToAgent.delete(terminalId);
 
-    // Cleanly terminate the TUI terminal process first so it releases the session cleanly.
-    try {
-      await paseo.terminals.ref(terminalId).kill();
-    } catch {
-      // Terminal may already have exited; proceed with reloading the agent session.
+    // Case 1: Terminal was originally handed off from an existing Paseo Chat agent
+    if (resolvedAgentId) {
+      try {
+        await paseo.terminals.ref(terminalId).kill();
+      } catch {
+        // Terminal may already have exited; proceed with reloading the agent session.
+      }
+      try {
+        await paseo.agents.ref(resolvedAgentId).reload();
+        return { ok: true, agentId: resolvedAgentId, imported: false };
+      } catch (error) {
+        return {
+          ok: false,
+          agentId: resolvedAgentId,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
     }
 
-    if (!resolvedAgentId) {
-      return { ok: false, error: "No source agent associated with this terminal." };
-    }
-
-    try {
-      await paseo.agents.ref(resolvedAgentId).reload();
-      return { ok: true, agentId: resolvedAgentId };
-    } catch (error) {
-      return {
-        ok: false,
-        agentId: resolvedAgentId,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
+    // Case 2: Terminal was started directly (e.g. user ran claude/pi/codex in terminal)
+    // Detect & import the live CLI session into Paseo Chat without touching plain shells!
+    return promoteTerminalSessionToChat({
+      paseo,
+      workspaceId: workspaceId ?? mapped?.workspaceId,
+      terminalId,
+    });
   });
 
   server.handle(listActiveHandoffsRpc, async ({ workspaceId }) => {
