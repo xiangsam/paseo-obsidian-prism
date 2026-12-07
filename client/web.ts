@@ -24,6 +24,7 @@ interface MinimalElement {
   tagName?: string;
   isConnected?: boolean;
   childElementCount?: number;
+  textContent?: string | null;
   getAttribute?(name: string): string | null;
   setAttribute?(name: string, value: string): void;
   removeAttribute?(name: string): void;
@@ -202,6 +203,19 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const shimmerBase = isDark ? "rgba(196, 202, 218, 0.50)" : "rgba(75, 91, 115, 0.54)";
   const shimmerPeak = isDark ? "rgba(255, 255, 255, 0.96)" : "rgba(15, 23, 42, 0.96)";
   const monogramFg = isDark ? "rgba(186, 198, 222, 0.72)" : "rgba(71, 85, 105, 0.76)";
+  const heroTitleGrad = isDark
+    ? preset.id === "obsidian-warm"
+      ? "linear-gradient(180deg, #FAF7F0 0%, rgba(226, 218, 206, 0.72) 100%)"
+      : "linear-gradient(180deg, #F8FAFF 0%, rgba(208, 219, 242, 0.72) 100%)"
+    : preset.id === "obsidian-alabaster"
+      ? "linear-gradient(180deg, #1E1B18 0%, rgba(78, 70, 62, 0.78) 100%)"
+      : "linear-gradient(180deg, #0F172A 0%, rgba(51, 65, 85, 0.78) 100%)";
+  const stageGlowA = isDark
+    ? `color-mix(in srgb, ${prismSpectrum[0]} 10%, transparent)`
+    : `color-mix(in srgb, ${prismSpectrum[0]} 9%, transparent)`;
+  const stageGlowB = isDark
+    ? `color-mix(in srgb, ${prismSpectrum[2]} 8%, transparent)`
+    : `color-mix(in srgb, ${prismSpectrum[2]} 7%, transparent)`;
 
   return `
 html[data-obsidian-prism="${preset.id}"] {
@@ -236,6 +250,9 @@ html[data-obsidian-prism="${preset.id}"] {
   --op-shimmer-base: ${shimmerBase};
   --op-shimmer-peak: ${shimmerPeak};
   --op-monogram-fg: ${monogramFg};
+  --op-hero-title-grad: ${heroTitleGrad};
+  --op-stage-glow-a: ${stageGlowA};
+  --op-stage-glow-b: ${stageGlowB};
   --op-bar-grad: ${barGradient};
   --op-bar-glow: ${barGlow};
   --op-shadow: ${shadow};
@@ -676,7 +693,8 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-r
   opacity: 1;
 }
 
-html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"] {
+html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="new-workspace-project-picker-trigger"] [data-op-project-monogram="1"] {
   position: relative !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -685,13 +703,15 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"] {
   box-shadow: none !important;
 }
 
-html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"] > div {
+html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"] > div,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="new-workspace-project-picker-trigger"] [data-op-project-monogram="1"] > div {
   opacity: 0 !important;
   font-size: 0 !important;
   color: transparent !important;
 }
 
-html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"]::after {
+html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"]::after,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="new-workspace-project-picker-trigger"] [data-op-project-monogram="1"]::after {
   content: "";
   position: absolute;
   inset: 0.5px;
@@ -708,7 +728,8 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-op-project-monogram="1"]::
   transition: background-color 140ms ease;
 }
 
-html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-row-"]:hover [data-op-project-monogram="1"]::after {
+html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-row-"]:hover [data-op-project-monogram="1"]::after,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="new-workspace-project-picker-trigger"]:hover [data-op-project-monogram="1"]::after {
   background-color: var(--op-accent);
 }
 
@@ -941,6 +962,157 @@ html[data-obsidian-prism][data-op-focus="on"] *::-webkit-scrollbar-thumb:hover {
   background-clip: content-box;
 }
 
+/* 6.5. New Workspace centered hero stage: horizon aura, prism title, glass metadata capsules & import pill */
+html[data-obsidian-prism] [data-op-nw-stage="1"] {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+html[data-obsidian-prism][data-op-ambient="on"] [data-op-nw-stage="1"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse 64% 38% at 50% 47%, var(--op-stage-glow-a) 0%, transparent 72%),
+    radial-gradient(ellipse 46% 30% at 58% 54%, var(--op-stage-glow-b) 0%, transparent 70%);
+}
+
+html[data-obsidian-prism][data-op-ambient="on"] [data-op-nw-stage="1"]::after {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 50%;
+  height: 1px;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--op-hairline-subtle) 24%,
+    var(--op-accent-24) 50%,
+    var(--op-hairline-subtle) 76%,
+    transparent 100%
+  );
+  opacity: 0.72;
+}
+
+html[data-obsidian-prism] [data-op-nw-form="1"] {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-form="1"] [data-op-composer-card="1"] {
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 24px 60px -24px var(--op-pill-shadow),
+    var(--op-composer-shadow);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-title="1"] {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 11px !important;
+  margin-bottom: 20px !important;
+  padding-left: 18px !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-title="1"]::before {
+  content: "";
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: var(--op-bar-grad);
+  box-shadow: 0 0 12px var(--op-accent-55);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-title="1"] > div {
+  font-size: 24px !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.025em !important;
+  line-height: 1.25 !important;
+  background-image: var(--op-hero-title-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] {
+  gap: 7px !important;
+  margin-bottom: 12px !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-project-picker-trigger"],
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="host-picker-trigger"],
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="workspace-create-isolation-trigger"],
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-worktree-picker-trigger"],
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-ref-picker-trigger"],
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-launch-trigger"] {
+  background: var(--op-chip-bg) !important;
+  border: 1px solid var(--op-chip-border) !important;
+  border-radius: 999px !important;
+  padding-left: 10px !important;
+  padding-right: 9px !important;
+  box-shadow: inset 0 1px 0 var(--op-specular) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-project-picker-trigger"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="host-picker-trigger"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="workspace-create-isolation-trigger"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-worktree-picker-trigger"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-ref-picker-trigger"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-launch-trigger"]:hover {
+  background: var(--op-chip-hover) !important;
+  border-color: var(--op-border-hover) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-launch-trigger"] {
+  border-color: var(--op-accent-24) !important;
+  background-image: linear-gradient(175deg, var(--op-sheen-top), transparent 72%) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-launch-trigger"]:hover {
+  border-color: var(--op-accent-38) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 0 12px -4px var(--op-accent-24) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-project-picker-trigger"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="host-picker-trigger"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="workspace-create-isolation-trigger"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-worktree-picker-trigger"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-ref-picker-trigger"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-launch-trigger"]:active {
+  transform: scale(0.97);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="new-workspace-import-session"] {
+  background: var(--op-chip-bg) !important;
+  border: 1px solid var(--op-chip-border) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular),
+    0 4px 14px -8px var(--op-pill-shadow) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="new-workspace-import-session"]:hover {
+  background: var(--op-chip-hover) !important;
+  border-color: var(--op-accent-38) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 0 14px -5px var(--op-accent-24) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="new-workspace-import-session"]:active {
+  transform: scale(0.97);
+}
+
 /* 7. Typography & code font refinement */
 html[data-obsidian-prism][data-op-font]:not([data-op-font="off"]) {
   -webkit-font-smoothing: antialiased;
@@ -1033,6 +1205,13 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="combined-model-selector"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="agent-thinking-selector"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="mode-control"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-project-picker-trigger"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-op-nw-row="desktop"] [data-testid="host-picker-trigger"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-op-nw-row="desktop"] [data-testid="workspace-create-isolation-trigger"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-worktree-picker-trigger"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-ref-picker-trigger"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-launch-trigger"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="new-workspace-import-session"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid^="sidebar-workspace-row-"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid^="sidebar-project-row-"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid^="sidebar-project-new-workspace-row-"],
@@ -1602,6 +1781,71 @@ function tagProjectMonograms(): void {
   }
 }
 
+function tagNewWorkspaceStage(): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+  const row = document.querySelector('[data-testid="new-workspace-ref-picker-row"]');
+  if (!row || row.isConnected === false) return;
+
+  // Desktop NewWorkspaceLayout renders a sibling title container directly above the picker row;
+  // compact mode renders an empty spacer view instead.
+  const prev = row.previousElementSibling;
+  const hasDesktopTitle = Boolean(
+    prev &&
+      prev.tagName?.toUpperCase() === "DIV" &&
+      !prev.querySelector?.("input, textarea, button") &&
+      (prev.textContent?.trim().length ?? 0) > 0,
+  );
+  if (hasDesktopTitle && prev) {
+    if (prev.getAttribute?.("data-op-nw-title") !== "1") {
+      prev.setAttribute?.("data-op-nw-title", "1");
+    }
+    if (row.getAttribute?.("data-op-nw-row") !== "desktop") {
+      row.setAttribute?.("data-op-nw-row", "desktop");
+    }
+  } else if (row.getAttribute?.("data-op-nw-row") === "desktop") {
+    row.removeAttribute?.("data-op-nw-row");
+  }
+
+  // Locate ComposerDock's form container (lowest common ancestor of the picker row and composer)
+  // and its parent centered stage container.
+  let formEl: MinimalElement | null = row.parentElement;
+  for (let hop = 0; hop < 6 && formEl; hop++) {
+    if (
+      formEl.querySelector?.(
+        '[data-testid="message-input-root"], [data-testid="new-workspace-import-session"]',
+      )
+    ) {
+      break;
+    }
+    formEl = formEl.parentElement;
+  }
+  if (formEl && formEl !== document.body) {
+    if (formEl.getAttribute?.("data-op-nw-form") !== "1") {
+      formEl.setAttribute?.("data-op-nw-form", "1");
+    }
+    const stageEl = formEl.parentElement;
+    if (stageEl && stageEl !== document.body && stageEl.tagName?.toUpperCase() === "DIV") {
+      if (stageEl.getAttribute?.("data-op-nw-stage") !== "1") {
+        stageEl.setAttribute?.("data-op-nw-stage", "1");
+      }
+    }
+  }
+
+  // Also replace generated single-letter fallback box inside the project picker trigger.
+  const projectTrigger = row.querySelector?.('[data-testid="new-workspace-project-picker-trigger"]');
+  const iconBox = projectTrigger?.firstElementChild;
+  const iconEl = iconBox?.firstElementChild;
+  if (iconEl && iconEl.tagName?.toUpperCase() === "DIV") {
+    if (iconEl.querySelector?.("img, svg") || (iconEl.textContent?.trim().length ?? 0) !== 1) {
+      if (iconEl.getAttribute?.("data-op-project-monogram") === "1") {
+        iconEl.removeAttribute?.("data-op-project-monogram");
+      }
+    } else if (iconEl.getAttribute?.("data-op-project-monogram") !== "1") {
+      iconEl.setAttribute?.("data-op-project-monogram", "1");
+    }
+  }
+}
+
 function tagChromeElements(
   ctrl: WebEffectsController,
   incrementalRoots?: readonly MinimalElement[],
@@ -1611,6 +1855,7 @@ function tagChromeElements(
 
   tagComposerElementsOnly(ctrl);
   tagProjectMonograms();
+  tagNewWorkspaceStage();
 
   if (includeHeaders) {
     tagTopWorkspaceHeaders(ctrl);
@@ -1703,6 +1948,12 @@ function scheduleTagChromeElements(
             addedTestId.startsWith("project-status-indicator-")
           ) {
             tagProjectMonogramInSlot(added);
+          }
+          if (
+            addedTestId === "new-workspace-ref-picker-row" ||
+            added.querySelector?.('[data-testid="new-workspace-ref-picker-row"]')
+          ) {
+            tagNewWorkspaceStage();
           }
           if (ctrl.pendingChromeRoots.size < 256) {
             ctrl.pendingChromeRoots.add(added);
@@ -1970,7 +2221,7 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
     current.pendingSeamQueue = [];
 
     const taggedNodes = document.querySelectorAll(
-      "[data-op-composer-card], [data-op-composer-focused], [data-op-stop-circle], [data-op-stop-glyph], [data-op-seam], [data-op-top-header], [data-op-project-monogram]",
+      "[data-op-composer-card], [data-op-composer-focused], [data-op-stop-circle], [data-op-stop-glyph], [data-op-seam], [data-op-top-header], [data-op-project-monogram], [data-op-nw-stage], [data-op-nw-form], [data-op-nw-title], [data-op-nw-row]",
     );
     for (let i = 0; i < taggedNodes.length; i++) {
       const node = taggedNodes[i];
@@ -1981,6 +2232,10 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
       node?.removeAttribute?.("data-op-seam");
       node?.removeAttribute?.("data-op-top-header");
       node?.removeAttribute?.("data-op-project-monogram");
+      node?.removeAttribute?.("data-op-nw-stage");
+      node?.removeAttribute?.("data-op-nw-form");
+      node?.removeAttribute?.("data-op-nw-title");
+      node?.removeAttribute?.("data-op-nw-row");
     }
 
     const existing = document.getElementById(STYLE_ELEMENT_ID) as MinimalStyleElement | null;
