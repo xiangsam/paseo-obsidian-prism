@@ -1,7 +1,9 @@
 import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+
+type PaseoApi = PluginHandlerContext["paseo"];
 import { execCommand } from "@getpaseo/plugin/server";
 import type { AgentTuiInfo, TuiTarget } from "../shared/tui-contracts";
 

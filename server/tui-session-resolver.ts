@@ -1,7 +1,10 @@
 import { access, readdir, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+
+type PaseoApi = PluginHandlerContext["paseo"];
+type PaseoAgent = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number]["agent"];
 import type { AgentTuiInfo } from "../shared/tui-contracts";
 
 interface PersistedAgentRecord {
