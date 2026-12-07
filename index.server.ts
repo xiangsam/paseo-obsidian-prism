@@ -1,7 +1,139 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { obsidianPrismEffectsSettings } from "./shared/effects-settings";
+import {
+  DEFAULT_EFFECTS_SETTINGS,
+  obsidianPrismEffectsSettings,
+  type ObsidianPrismEffectsSettings,
+} from "./shared/effects-settings";
+import {
+  handoffToTuiRpc,
+  inspectWorkspaceAgentsRpc,
+  listActiveHandoffsRpc,
+  returnToChatRpc,
+  syncAgentFromTuiRpc,
+} from "./shared/tui-contracts";
+import { detectRexAvailable, launchTuiSession, resolveHerdrBin } from "./server/tui-launcher";
+import { resolveAgentTuiInfo, resolveSingleAgentTuiInfo } from "./server/tui-session-resolver";
 
 export default function contribute(server: PluginServerContext) {
-  server.registerSettings(obsidianPrismEffectsSettings);
-  return () => {};
+  const settings = server.registerSettings(obsidianPrismEffectsSettings);
+  const terminalToAgent = new Map<string, { workspaceId: string; agentId: string }>();
+
+  async function readSettings(): Promise<ObsidianPrismEffectsSettings> {
+    const state = await settings.read();
+    return state.status === "ready" ? state.values : DEFAULT_EFFECTS_SETTINGS;
+  }
+
+  server.handle(inspectWorkspaceAgentsRpc, async ({ workspaceId }, { paseo }) => {
+    const [listResult, hasRex, herdrBin] = await Promise.all([
+      paseo.agents.list({ scope: "active" }),
+      detectRexAvailable(),
+      resolveHerdrBin(),
+    ]);
+
+    const activeEntries = listResult.entries.filter(
+      (entry) => !entry.agent.archivedAt && entry.agent.workspaceId === workspaceId,
+    );
+
+    const agents = await Promise.all(
+      activeEntries.map((entry) =>
+        resolveAgentTuiInfo(entry.agent, entry.agent.title ?? null),
+      ),
+    );
+
+    return {
+      hostPlatform: process.platform,
+      hasRex,
+      hasHerdr: Boolean(herdrBin),
+      agents,
+    };
+  });
+
+  server.handle(handoffToTuiRpc, async ({ workspaceId, agentId, target }, { paseo }) => {
+    const currentSettings = await readSettings();
+    const resolvedTarget = target ?? currentSettings.tuiDefaultTarget;
+
+    const info = await resolveSingleAgentTuiInfo(paseo, agentId);
+    if (!info) {
+      return {
+        ok: false,
+        target: resolvedTarget,
+        error: `Agent "${agentId}" not found on this host.`,
+      };
+    }
+
+    try {
+      const result = await launchTuiSession({
+        paseo,
+        workspaceId,
+        info,
+        target: resolvedTarget,
+        detachBeforeHandoff: currentSettings.tuiCancelRunningBeforeHandoff,
+      });
+      if (result.ok && result.target === "paseo" && result.terminalId) {
+        terminalToAgent.set(result.terminalId, { workspaceId, agentId });
+      }
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        target: resolvedTarget,
+        commandLine: info.commandLine ?? undefined,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  server.handle(syncAgentFromTuiRpc, async ({ agentId }, { paseo }) => {
+    try {
+      await paseo.agents.ref(agentId).reload();
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  server.handle(returnToChatRpc, async ({ terminalId, agentId }, { paseo }) => {
+    const mapped = terminalToAgent.get(terminalId);
+    const resolvedAgentId = agentId ?? mapped?.agentId;
+    terminalToAgent.delete(terminalId);
+
+    // Cleanly terminate the TUI terminal process first so it releases the session cleanly.
+    try {
+      await paseo.terminals.ref(terminalId).kill();
+    } catch {
+      // Terminal may already have exited; proceed with reloading the agent session.
+    }
+
+    if (!resolvedAgentId) {
+      return { ok: false, error: "No source agent associated with this terminal." };
+    }
+
+    try {
+      await paseo.agents.ref(resolvedAgentId).reload();
+      return { ok: true, agentId: resolvedAgentId };
+    } catch (error) {
+      return {
+        ok: false,
+        agentId: resolvedAgentId,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  server.handle(listActiveHandoffsRpc, async ({ workspaceId }) => {
+    const mappings: Array<{ terminalId: string; agentId: string }> = [];
+    for (const [terminalId, entry] of terminalToAgent.entries()) {
+      if (entry.workspaceId === workspaceId) {
+        mappings.push({ terminalId, agentId: entry.agentId });
+      }
+    }
+    return { mappings };
+  });
+
+  return () => {
+    terminalToAgent.clear();
+  };
 }

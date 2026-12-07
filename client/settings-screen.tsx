@@ -17,10 +17,13 @@ import {
   type AmbientIntensity,
   type FontPreset,
   type ObsidianPrismEffectsSettings,
+  type PaseoPlacement,
+  type TuiTarget,
   obsidianPrismEffectsSettings,
 } from "../shared/effects-settings";
 import { OBSIDIAN_PRISM_PRESETS, type ObsidianPrismThemeId } from "../shared/themes";
 import { setCompactThinkingEnabled } from "./thinking";
+import { setTuiHandoffEnabled } from "./tui-handoff-state";
 import { messages } from "./translations";
 import { updatePrismWebEffects } from "./web";
 
@@ -42,6 +45,7 @@ export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProp
     if (settings.status === "ready") {
       updatePrismWebEffects(settings.values);
       setCompactThinkingEnabled(settings.values.compactThinking);
+      setTuiHandoffEnabled(settings.values.tuiHandoff);
     }
   }, [settings.status, settings.status === "ready" ? settings.revision : ""]);
 
@@ -65,6 +69,23 @@ export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProp
     [t],
   );
 
+  const tuiTargetOptions = useMemo(
+    () => [
+      { label: t("tui_targetPaseo"), value: "paseo" as const },
+      { label: t("tui_targetRex"), value: "rex" as const },
+      { label: t("tui_targetHerdr"), value: "herdr" as const },
+    ],
+    [t],
+  );
+
+  const tuiPlacementOptions = useMemo(
+    () => [
+      { label: t("tui_placementFocused"), value: "focused" as const },
+      { label: t("tui_placementBeside"), value: "beside" as const },
+    ],
+    [t],
+  );
+
   const isWeb = layout.platform === "web";
 
   const commit = async (patch: Partial<ObsidianPrismEffectsSettings>) => {
@@ -72,6 +93,7 @@ export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProp
     const next: ObsidianPrismEffectsSettings = { ...settings.values, ...patch };
     updatePrismWebEffects(next);
     setCompactThinkingEnabled(next.compactThinking);
+    setTuiHandoffEnabled(next.tuiHandoff);
     await settings.save(next, settings.revision);
   };
 
@@ -277,6 +299,55 @@ export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProp
           )}
         </SettingsCard>
       </SettingsSection>
+
+      {settings.status === "ready" ? (
+        <SettingsSection title={t("tui_sectionTitle")}>
+          <SettingsCard>
+            <SettingsSwitch
+              label={t("tui_enabledLabel")}
+              hint={t("tui_enabledHint")}
+              value={settings.values.tuiHandoff}
+              disabled={settings.saving}
+              onValueChange={(tuiHandoff) => {
+                void commit({ tuiHandoff });
+              }}
+            />
+            {settings.values.tuiHandoff ? (
+              <>
+                <SettingsSelect<TuiTarget>
+                  label={t("tui_defaultTargetLabel")}
+                  hint={t("tui_defaultTargetHint")}
+                  value={settings.values.tuiDefaultTarget}
+                  options={tuiTargetOptions}
+                  disabled={settings.saving}
+                  onValueChange={(tuiDefaultTarget) => {
+                    void commit({ tuiDefaultTarget });
+                  }}
+                />
+                <SettingsSelect<PaseoPlacement>
+                  label={t("tui_placementLabel")}
+                  hint={t("tui_placementHint")}
+                  value={settings.values.tuiPaseoPlacement}
+                  options={tuiPlacementOptions}
+                  disabled={settings.saving}
+                  onValueChange={(tuiPaseoPlacement) => {
+                    void commit({ tuiPaseoPlacement });
+                  }}
+                />
+                <SettingsSwitch
+                  label={t("tui_detachLabel")}
+                  hint={t("tui_detachHint")}
+                  value={settings.values.tuiCancelRunningBeforeHandoff}
+                  disabled={settings.saving}
+                  onValueChange={(tuiCancelRunningBeforeHandoff) => {
+                    void commit({ tuiCancelRunningBeforeHandoff });
+                  }}
+                />
+              </>
+            ) : null}
+          </SettingsCard>
+        </SettingsSection>
+      ) : null}
 
       {settings.status === "ready" ? (
         <SettingsSection title={t("sectionTypography")}>

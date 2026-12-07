@@ -1,0 +1,277 @@
+import { access, readdir, readFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
+import type { AgentTuiInfo } from "../shared/tui-contracts";
+
+interface PersistedAgentRecord {
+  id?: string;
+  provider?: string;
+  cwd?: string;
+  title?: string | null;
+  lastStatus?: string;
+  runtimeInfo?: {
+    provider?: string;
+    sessionId?: string | null;
+    model?: string | null;
+  } | null;
+  persistence?: {
+    provider?: string;
+    sessionId?: string | null;
+    nativeHandle?: string | null;
+  } | null;
+}
+
+export function resolvePaseoHome(): string {
+  const fromEnv = process.env.PASEO_HOME?.trim();
+  if (fromEnv) return fromEnv;
+  return path.join(os.homedir(), ".paseo");
+}
+
+function encodeCwdDirectory(cwd: string): string {
+  const normalized = cwd.replace(/^[\/]+/, "");
+  return normalized.replace(/[^a-zA-Z0-9._-]+/g, "-");
+}
+
+export function shellQuoteArg(arg: string): string {
+  if (/^[a-zA-Z0-9_./:=+-]+$/.test(arg)) return arg;
+  return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+export function formatShellCommand(command: string, args: readonly string[]): string {
+  return [command, ...args].map(shellQuoteArg).join(" ");
+}
+
+async function readJsonFile<T>(filePath: string): Promise<T | null> {
+  try {
+    const raw = await readFile(filePath, "utf8");
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function readPersistedAgentRecord(
+  agentId: string,
+  cwdHint?: string | null,
+): Promise<PersistedAgentRecord | null> {
+  const agentsDir = path.join(resolvePaseoHome(), "agents");
+
+  if (cwdHint) {
+    const directPath = path.join(agentsDir, encodeCwdDirectory(cwdHint), `${agentId}.json`);
+    const direct = await readJsonFile<PersistedAgentRecord>(directPath);
+    if (direct) return direct;
+  }
+
+  // Fallback: scan project subdirectories inside $PASEO_HOME/agents/
+  try {
+    const entries = await readdir(agentsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const candidate = path.join(agentsDir, entry.name, `${agentId}.json`);
+      try {
+        await access(candidate);
+        const parsed = await readJsonFile<PersistedAgentRecord>(candidate);
+        if (parsed) return parsed;
+      } catch {
+        // Not in this directory
+      }
+    }
+  } catch {
+    // Agents directory missing or unreadable
+  }
+
+  return null;
+}
+
+export function extractProviderFamily(providerRaw: string | null | undefined): string {
+  if (!providerRaw) return "unknown";
+  const lower = providerRaw.trim().toLowerCase();
+  const head = lower.split("/")[0] ?? lower;
+  if (head === "claude-code" || head === "claude_code") return "claude";
+  if (head === "oh-my-pi") return "omp";
+  return head;
+}
+
+interface TuiCommandSpec {
+  supported: boolean;
+  command: string | null;
+  args: string[];
+  commandLine: string | null;
+  unsupportedReason: string | null;
+}
+
+export function buildTuiResumeCommand(input: {
+  providerFamily: string;
+  sessionId: string | null;
+  nativeHandle: string | null;
+}): TuiCommandSpec {
+  const { providerFamily, sessionId, nativeHandle } = input;
+
+  if (providerFamily === "pi") {
+    const target = nativeHandle || sessionId;
+    if (!target) {
+      return {
+        supported: false,
+        command: null,
+        args: [],
+        commandLine: null,
+        unsupportedReason: "no-session-id",
+      };
+    }
+    const args = ["--session", target];
+    return {
+      supported: true,
+      command: "pi",
+      args,
+      commandLine: formatShellCommand("pi", args),
+      unsupportedReason: null,
+    };
+  }
+
+  if (providerFamily === "omp") {
+    const target = nativeHandle || sessionId;
+    if (!target) {
+      return {
+        supported: false,
+        command: null,
+        args: [],
+        commandLine: null,
+        unsupportedReason: "no-session-id",
+      };
+    }
+    const args = ["--session", target];
+    return {
+      supported: true,
+      command: "omp",
+      args,
+      commandLine: formatShellCommand("omp", args),
+      unsupportedReason: null,
+    };
+  }
+
+  if (providerFamily === "codex") {
+    const target = sessionId || nativeHandle;
+    if (!target) {
+      return {
+        supported: false,
+        command: null,
+        args: [],
+        commandLine: null,
+        unsupportedReason: "no-session-id",
+      };
+    }
+    const args = ["resume", target];
+    return {
+      supported: true,
+      command: "codex",
+      args,
+      commandLine: formatShellCommand("codex", args),
+      unsupportedReason: null,
+    };
+  }
+
+  if (providerFamily === "claude") {
+    const target = sessionId || nativeHandle;
+    if (!target) {
+      return {
+        supported: false,
+        command: null,
+        args: [],
+        commandLine: null,
+        unsupportedReason: "no-session-id",
+      };
+    }
+    const args = ["--resume", target];
+    return {
+      supported: true,
+      command: "claude",
+      args,
+      commandLine: formatShellCommand("claude", args),
+      unsupportedReason: null,
+    };
+  }
+
+  if (providerFamily === "opencode") {
+    const target = sessionId || nativeHandle;
+    if (!target) {
+      return {
+        supported: false,
+        command: null,
+        args: [],
+        commandLine: null,
+        unsupportedReason: "no-session-id",
+      };
+    }
+    const args = ["-s", target];
+    return {
+      supported: true,
+      command: "opencode",
+      args,
+      commandLine: formatShellCommand("opencode", args),
+      unsupportedReason: null,
+    };
+  }
+
+  return {
+    supported: false,
+    command: null,
+    args: [],
+    commandLine: null,
+    unsupportedReason: `unsupported-provider:${providerFamily}`,
+  };
+}
+
+export async function resolveAgentTuiInfo(
+  agent: PaseoAgent,
+  titleFallback?: string | null,
+): Promise<AgentTuiInfo> {
+  const persisted = await readPersistedAgentRecord(agent.id, agent.cwd);
+
+  const rawProvider =
+    persisted?.persistence?.provider ??
+    persisted?.runtimeInfo?.provider ??
+    agent.runtimeInfo?.provider ??
+    agent.provider;
+  const providerFamily = extractProviderFamily(rawProvider);
+
+  const sessionId =
+    persisted?.persistence?.sessionId ??
+    persisted?.runtimeInfo?.sessionId ??
+    agent.runtimeInfo?.sessionId ??
+    null;
+
+  const nativeHandle = persisted?.persistence?.nativeHandle ?? null;
+  const spec = buildTuiResumeCommand({ providerFamily, sessionId, nativeHandle });
+
+  const resolvedTitle =
+    (titleFallback && titleFallback.trim()) ||
+    (persisted?.title && persisted.title.trim()) ||
+    `${providerFamily} · ${agent.id.slice(0, 7)}`;
+
+  return {
+    id: agent.id,
+    title: resolvedTitle,
+    provider: agent.provider,
+    providerFamily,
+    model: agent.model ?? persisted?.runtimeInfo?.model ?? null,
+    status: agent.status,
+    cwd: persisted?.cwd ?? agent.cwd,
+    sessionId,
+    nativeHandle,
+    supported: spec.supported,
+    command: spec.command,
+    args: spec.args,
+    commandLine: spec.commandLine,
+    unsupportedReason: spec.unsupportedReason,
+  };
+}
+
+export async function resolveSingleAgentTuiInfo(
+  paseo: PaseoApi,
+  agentId: string,
+): Promise<AgentTuiInfo | null> {
+  const refreshed = await paseo.agents.ref(agentId).refresh();
+  if (!refreshed?.agent) return null;
+  return resolveAgentTuiInfo(refreshed.agent, refreshed.agent.title ?? null);
+}

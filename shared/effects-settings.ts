@@ -7,6 +7,12 @@ export type AmbientIntensity = z.infer<typeof AmbientIntensitySchema>;
 export const FontPresetSchema = z.enum(["off", "obsidian", "editorial", "mono"]);
 export type FontPreset = z.infer<typeof FontPresetSchema>;
 
+export const TuiTargetSchema = z.enum(["paseo", "rex", "herdr"]);
+export type TuiTarget = z.infer<typeof TuiTargetSchema>;
+
+export const PaseoPlacementSchema = z.enum(["focused", "beside"]);
+export type PaseoPlacement = z.infer<typeof PaseoPlacementSchema>;
+
 export const ObsidianPrismEffectsSchema = z.object({
   effectsEnabled: z.boolean().default(true),
   topRibbon: z.boolean().default(false),
@@ -21,6 +27,10 @@ export const ObsidianPrismEffectsSchema = z.object({
   smoothTransitions: z.boolean().default(true),
   fontPreset: FontPresetSchema.default("obsidian"),
   codeLigatures: z.boolean().default(true),
+  tuiHandoff: z.boolean().default(true),
+  tuiDefaultTarget: TuiTargetSchema.default("paseo"),
+  tuiPaseoPlacement: PaseoPlacementSchema.default("focused"),
+  tuiCancelRunningBeforeHandoff: z.boolean().default(true),
 });
 
 export type ObsidianPrismEffectsSettings = z.infer<typeof ObsidianPrismEffectsSchema>;
@@ -31,7 +41,7 @@ export const DEFAULT_EFFECTS_SETTINGS: ObsidianPrismEffectsSettings =
 export const obsidianPrismEffectsSettings = defineSettings({
   id: "effects",
   scope: "host",
-  version: 3,
+  version: 4,
   schema: ObsidianPrismEffectsSchema,
   migrate(values) {
     if (!values || typeof values !== "object") return DEFAULT_EFFECTS_SETTINGS;

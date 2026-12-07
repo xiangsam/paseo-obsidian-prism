@@ -1,0 +1,432 @@
+import type {
+  PluginAgentCommandContext,
+  PluginButtonRegistration,
+  PluginClientContext,
+  PluginLayoutTab,
+  PluginText,
+  PluginWorkspaceCommandContext,
+} from "@getpaseo/plugin/client";
+import {
+  handoffToTuiRpc,
+  listActiveHandoffsRpc,
+  returnToChatRpc,
+  syncAgentFromTuiRpc,
+  type TuiTarget,
+} from "../shared/tui-contracts";
+import {
+  clearTerminalHandoff,
+  getAgentForTerminal,
+  resetAllTerminalHandoffs,
+  setTerminalHandoff,
+  subscribeTerminalHandoffs,
+} from "./tui-handoff-state";
+import { TuiHandoffPopover } from "./tui-popover";
+import { messages } from "./translations";
+
+interface WorkspaceButtonController {
+  button: PluginButtonRegistration<PluginText>;
+  unsubscribeLayout: () => void;
+  refreshButton: () => void;
+}
+
+export interface TuiHandoffController {
+  setEnabled(enabled: boolean): void;
+  dispose(): void;
+}
+
+export function createTuiHandoffController(
+  client: PluginClientContext,
+): TuiHandoffController {
+  const msg = messages.message;
+  let activeCleanup: (() => void) | null = null;
+  let enabledState = false;
+  let disposed = false;
+
+  function mount(): () => void {
+    let localDisposed = false;
+    const cleanups: Array<() => void> = [];
+    const controllers = new Map<string, WorkspaceButtonController>();
+    const busyWorkspaces = new Set<string>();
+
+    function getFocusedTab(workspaceId: string): PluginLayoutTab | null {
+      try {
+        const state = client.workspaceLayout(workspaceId).get();
+        if (!state.focusedTabId) return null;
+        return state.tabs.find((tab) => tab.id === state.focusedTabId) ?? null;
+      } catch {
+        return null;
+      }
+    }
+
+    function findAgentTab(workspaceId: string, agentId: string): PluginLayoutTab | null {
+      try {
+        const state = client.workspaceLayout(workspaceId).get();
+        return (
+          state.tabs.find(
+            (tab) => tab.panelId === "paseo/agent" && tab.params.agentId === agentId,
+          ) ?? null
+        );
+      } catch {
+        return null;
+      }
+    }
+
+    async function switchAgentTabToTui(
+      workspaceId: string,
+      agentId: string,
+      sourceTab?: PluginLayoutTab | null,
+      target?: TuiTarget,
+    ) {
+      if (busyWorkspaces.has(workspaceId)) return;
+      busyWorkspaces.add(workspaceId);
+      controllers.get(workspaceId)?.refreshButton();
+
+      try {
+        const res = await client.rpc(handoffToTuiRpc, {
+          workspaceId,
+          agentId,
+          target,
+        });
+        if (!res.ok) return;
+
+        if (res.target === "paseo" && res.terminalId) {
+          setTerminalHandoff(res.terminalId, agentId);
+          const layout = client.workspaceLayout(workspaceId);
+          const tabToReplace = sourceTab ?? findAgentTab(workspaceId, agentId);
+          const placement = tabToReplace?.paneId
+            ? ({ type: "pane", paneId: tabToReplace.paneId } as const)
+            : ({ type: "focused" } as const);
+
+          layout.open(
+            { panelId: "paseo/terminal", params: { terminalId: res.terminalId } },
+            { placement },
+          );
+          if (tabToReplace) {
+            layout.close(tabToReplace.id);
+          }
+        }
+      } finally {
+        busyWorkspaces.delete(workspaceId);
+        controllers.get(workspaceId)?.refreshButton();
+      }
+    }
+
+    async function switchTuiTabBackToChat(
+      workspaceId: string,
+      terminalTab: PluginLayoutTab,
+      terminalId: string,
+      agentId: string,
+    ) {
+      if (busyWorkspaces.has(workspaceId)) return;
+      busyWorkspaces.add(workspaceId);
+      controllers.get(workspaceId)?.refreshButton();
+
+      try {
+        const res = await client.rpc(returnToChatRpc, { terminalId, agentId });
+        clearTerminalHandoff(terminalId);
+
+        const resolvedAgentId = res.agentId ?? agentId;
+        const layout = client.workspaceLayout(workspaceId);
+        const placement = terminalTab.paneId
+          ? ({ type: "pane", paneId: terminalTab.paneId } as const)
+          : ({ type: "focused" } as const);
+
+        layout.open(
+          { panelId: "paseo/agent", params: { agentId: resolvedAgentId } },
+          { placement },
+        );
+        layout.close(terminalTab.id);
+      } finally {
+        busyWorkspaces.delete(workspaceId);
+        controllers.get(workspaceId)?.refreshButton();
+      }
+    }
+
+    function computeButtonPatch(workspaceId: string) {
+      const busy = busyWorkspaces.has(workspaceId);
+      const focused = getFocusedTab(workspaceId);
+
+      if (
+        focused?.panelId === "paseo/terminal" &&
+        typeof focused.params.terminalId === "string"
+      ) {
+        const terminalId = focused.params.terminalId;
+        const mappedAgentId = getAgentForTerminal(terminalId);
+        if (mappedAgentId) {
+          return {
+            title: msg("tui_toggleToChatTitle"),
+            label: msg("tui_toggleToChat"),
+            icon: "MessageSquare" as const,
+            disabled: busy,
+            behavior: {
+              kind: "action" as const,
+              onPress: () =>
+                void switchTuiTabBackToChat(workspaceId, focused, terminalId, mappedAgentId),
+            },
+          };
+        }
+      }
+
+      if (focused?.panelId === "paseo/agent" && typeof focused.params.agentId === "string") {
+        const agentId = focused.params.agentId;
+        return {
+          title: msg("tui_toggleToTuiTitle"),
+          label: msg("tui_toggleToTui"),
+          icon: "Terminal" as const,
+          disabled: busy,
+          behavior: {
+            kind: "action" as const,
+            onPress: () => void switchAgentTabToTui(workspaceId, agentId, focused),
+          },
+        };
+      }
+
+      return {
+        title: msg("tui_headerTitle"),
+        label: msg("tui_headerLabel"),
+        icon: "Terminal" as const,
+        disabled: busy,
+        behavior: {
+          kind: "popover" as const,
+          Content: TuiHandoffPopover,
+        },
+      };
+    }
+
+    function ensureWorkspaceController(workspaceId: string, archived: boolean) {
+      if (localDisposed) return;
+      if (archived) {
+        const existing = controllers.get(workspaceId);
+        if (existing) {
+          existing.unsubscribeLayout();
+          existing.button.remove();
+          controllers.delete(workspaceId);
+        }
+        return;
+      }
+      if (controllers.has(workspaceId)) return;
+
+      const button = client.addHeaderButton({
+        id: "obsidian-prism-tui-handoff",
+        workspaceId,
+        button: computeButtonPatch(workspaceId),
+      });
+
+      const refreshButton = () => {
+        if (localDisposed) return;
+        button.update(computeButtonPatch(workspaceId));
+      };
+
+      let unsubscribeLayout = () => {};
+      try {
+        unsubscribeLayout = client.workspaceLayout(workspaceId).subscribe(refreshButton);
+      } catch {
+        // Layout may not be ready yet
+      }
+
+      controllers.set(workspaceId, {
+        button,
+        unsubscribeLayout,
+        refreshButton,
+      });
+
+      void client
+        .rpc(listActiveHandoffsRpc, { workspaceId })
+        .then((res) => {
+          if (localDisposed) return;
+          for (const item of res.mappings) {
+            setTerminalHandoff(item.terminalId, item.agentId);
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    const unsubscribeHandoffs = subscribeTerminalHandoffs(() => {
+      for (const ctrl of controllers.values()) {
+        ctrl.refreshButton();
+      }
+    });
+    cleanups.push(unsubscribeHandoffs);
+
+    const unsubscribeUpdates = client.paseo.workspaces.subscribe((update) => {
+      if (update.kind === "remove") {
+        ensureWorkspaceController(update.id, true);
+        return;
+      }
+      if (update.kind === "upsert" && update.workspace?.id) {
+        ensureWorkspaceController(update.workspace.id, false);
+      }
+    });
+    cleanups.push(unsubscribeUpdates);
+
+    void client.paseo.workspaces
+      .list({ subscribe: {} })
+      .then((result) => {
+        if (localDisposed) {
+          void result.subscription?.release();
+          return;
+        }
+        for (const workspace of result.entries) {
+          ensureWorkspaceController(workspace.id, false);
+        }
+        if (result.subscription) {
+          cleanups.push(() => {
+            void result.subscription.release();
+          });
+        }
+      })
+      .catch(() => {
+        void client.paseo.workspaces
+          .list()
+          .then((result) => {
+            if (localDisposed) return;
+            for (const workspace of result.entries) {
+              ensureWorkspaceController(workspace.id, false);
+            }
+          })
+          .catch(() => undefined);
+      });
+
+    async function runAgentHandoff(
+      context: PluginAgentCommandContext,
+      target?: TuiTarget,
+    ) {
+      await switchAgentTabToTui(
+        context.workspace.id,
+        context.agent.id,
+        findAgentTab(context.workspace.id, context.agent.id),
+        target,
+      );
+    }
+
+    async function runReturnToChat(context: PluginWorkspaceCommandContext) {
+      const focused = getFocusedTab(context.workspace.id);
+      if (
+        focused?.panelId === "paseo/terminal" &&
+        typeof focused.params.terminalId === "string"
+      ) {
+        const terminalId = focused.params.terminalId;
+        const mappedAgentId = getAgentForTerminal(terminalId);
+        if (mappedAgentId) {
+          await switchTuiTabBackToChat(
+            context.workspace.id,
+            focused,
+            terminalId,
+            mappedAgentId,
+          );
+        }
+      }
+    }
+
+    cleanups.push(
+      client.addSlashCommand({
+        name: "tui",
+        description: msg("tui_slashDesc"),
+        argumentHint: msg("tui_slashHint"),
+        context: "agent",
+        async onSubmit(context) {
+          const arg = context.args.trim().toLowerCase();
+          if (arg === "sync" || arg === "reload") {
+            await context.rpc(syncAgentFromTuiRpc, { agentId: context.agent.id });
+            return;
+          }
+          if (arg === "paseo" || arg === "rex" || arg === "herdr") {
+            await runAgentHandoff(context, arg);
+            return;
+          }
+          await runAgentHandoff(context);
+        },
+      }),
+    );
+
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "obsidian-prism-tui-paseo",
+        title: msg("tui_cmdOpenPaseo"),
+        icon: "Terminal",
+        keywords: ["tui", "terminal", "resume", "cli", "pi", "codex", "claude"],
+        context: "agent",
+        onSelect: (ctx) => runAgentHandoff(ctx, "paseo"),
+      }),
+    );
+
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "obsidian-prism-tui-return-chat",
+        title: msg("tui_cmdReturnToChat"),
+        icon: "MessageSquare",
+        keywords: ["tui", "chat", "return", "back", "sync"],
+        context: "workspace",
+        onSelect: (ctx) => runReturnToChat(ctx),
+      }),
+    );
+
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "obsidian-prism-tui-rex",
+        title: msg("tui_cmdOpenRex"),
+        icon: "ExternalLink",
+        keywords: ["tui", "rex", "terminal", "resume"],
+        context: "agent",
+        onSelect: (ctx) => runAgentHandoff(ctx, "rex"),
+      }),
+    );
+
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "obsidian-prism-tui-herdr",
+        title: msg("tui_cmdOpenHerdr"),
+        icon: "ExternalLink",
+        keywords: ["tui", "herdr", "terminal", "resume"],
+        context: "agent",
+        onSelect: (ctx) => runAgentHandoff(ctx, "herdr"),
+      }),
+    );
+
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "obsidian-prism-tui-sync",
+        title: msg("tui_cmdSyncBack"),
+        icon: "RefreshCw",
+        keywords: ["tui", "sync", "reload", "chat"],
+        context: "agent",
+        onSelect: async (ctx) => {
+          await ctx.rpc(syncAgentFromTuiRpc, { agentId: ctx.agent.id });
+        },
+      }),
+    );
+
+    return () => {
+      localDisposed = true;
+      for (const ctrl of controllers.values()) {
+        ctrl.unsubscribeLayout();
+        ctrl.button.remove();
+      }
+      controllers.clear();
+      busyWorkspaces.clear();
+      for (const cleanup of cleanups) {
+        cleanup();
+      }
+    };
+  }
+
+  return {
+    setEnabled(next: boolean) {
+      if (disposed || enabledState === next) return;
+      enabledState = next;
+      if (next) {
+        activeCleanup = mount();
+      } else {
+        activeCleanup?.();
+        activeCleanup = null;
+      }
+    },
+    dispose() {
+      disposed = true;
+      enabledState = false;
+      activeCleanup?.();
+      activeCleanup = null;
+      resetAllTerminalHandoffs();
+    },
+  };
+}

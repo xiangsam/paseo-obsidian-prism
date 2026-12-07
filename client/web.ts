@@ -1380,6 +1380,8 @@ function findComposerCardFromTarget(target: unknown): MinimalElement | null {
   if (!el || typeof el.closest !== "function") return null;
   const tag = el.tagName?.toUpperCase();
   if (tag !== "TEXTAREA" && el.getAttribute?.("data-composer-input") === null) return null;
+  const explicitCard = el.closest('[data-op-composer-card="1"]');
+  if (explicitCard) return explicitCard;
   return findComposerCardFromTextarea(el);
 }
 
