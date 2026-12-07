@@ -229,6 +229,7 @@ html[data-obsidian-prism="${preset.id}"] {
   --op-accent-24: color-mix(in srgb, ${accent} 24%, transparent);
   --op-accent-14: color-mix(in srgb, ${accent} 14%, transparent);
   --op-glass-bg: ${glassBase};
+  --op-surface3: ${colors.surface3 ?? colors.control};
   --op-glass-border: ${colors.border};
   --op-border-hover: ${borderHover};
   --op-hairline: ${hairline};
@@ -522,6 +523,10 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="chat-outline-rail"
 }
 
 /* 3.6. Conversation surfaces: user bubble, smoked code blocks, markdown & timeline cards */
+html[data-obsidian-prism] [data-testid="user-message"] > div > div[data-pb-user-bubble="1"] {
+  background-color: var(--op-surface3) !important;
+}
+
 html[data-obsidian-prism][data-op-composer="on"] [data-testid="user-message"] > div > div:not([role="button"]):not([data-testid="user-message-trailing-row"]) {
   border: 1px solid var(--op-pill-ring);
   background-image: linear-gradient(176deg, var(--op-sheen-top), transparent 58%);
