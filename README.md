@@ -25,11 +25,25 @@
   - 光学字体抗锯齿与 4 套界面/等宽代码字体方案 + 代码连字开关；
   - 多 Host 引用计数保护：同时安装在本地与远程 Host 时互不误清窗口样式。
 
+- **内置 Chat ↔ TUI 原地一键切换（默认开启，可在设置中随时关闭）**
+  - 在 Agent 对话标签页点击顶栏 **「切到 TUI」**，原地替换为原生 CLI TUI 终端（支持 `pi` / `omp` / `codex` / `claude` / `opencode`，支持 Paseo 内置终端 / Rex / Herdr），避免重复开 Tab；
+  - 在 TUI 终端页点击 **「切回对话」**，自动关闭终端、调用 `agent.reload()` 同步最新历史并原地切回 Chat 标签；
+  - 同时提供 `/tui` 斜杠命令与命令面板快捷项。
+
 ## 安装方式
 
-要求 Paseo `>= 0.19.1`。
+要求 Paseo `>= 0.19.3`。
 
-### 本地 Host 安装
+### 通过插件总仓安装（推荐）
+
+```bash
+paseo plugin add git:xiangsam/paseo-plugins:plugins/paseo-obsidian-prism
+```
+
+> 在 Paseo 客户端 **设置 → 插件 → 添加插件** 中直接粘贴：
+> `git:xiangsam/paseo-plugins:plugins/paseo-obsidian-prism`
+
+### 或通过独立仓库安装
 
 ```bash
 paseo plugin add https://github.com/xiangsam/paseo-obsidian-prism.git
@@ -37,10 +51,10 @@ paseo plugin add https://github.com/xiangsam/paseo-obsidian-prism.git
 
 ### 远程 Host 安装
 
-若希望远程 Host 的 Agent 时间线也启用单行流式思考块，请在远程 Host 上同样执行安装（或在本机通过 `--host` 指定远程端点）：
+若希望远程 Host 的 Agent 时间线也启用单行流式思考块与 TUI 切换，请在远程 Host 上同样执行：
 
 ```bash
-paseo plugin --host <远程host地址> add https://github.com/xiangsam/paseo-obsidian-prism.git
+paseo plugin add git:xiangsam/paseo-plugins:plugins/paseo-obsidian-prism
 ```
 
 ### 启用与自定义
