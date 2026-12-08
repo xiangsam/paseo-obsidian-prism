@@ -14,6 +14,7 @@ interface MinimalDomElement {
 }
 
 interface MinimalDomMutationRecord {
+  type?: string;
   target: MinimalDomElement | null;
   addedNodes: ArrayLike<MinimalDomElement>;
 }
@@ -27,7 +28,12 @@ interface MinimalDomDocument {
 interface MinimalDomObserver {
   observe(
     target: MinimalDomElement,
-    options: { childList?: boolean; subtree?: boolean },
+    options: {
+      childList?: boolean;
+      subtree?: boolean;
+      attributes?: boolean;
+      attributeFilter?: string[];
+    },
   ): void;
   disconnect(): void;
 }
@@ -147,7 +153,7 @@ function buildHarnessRulesCss(): string {
   const perProviderRules = Object.entries(HARNESS_SVG_MASKS)
     .map(
       ([k, mask]) => `html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness="${k}"] > div::before,
-html[data-obsidian-prism][data-op-harness-icons="on"] [data-op-harness-dot="${k}"]::before {
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid="workspace-status-indicator-done"][data-op-harness-dot="${k}"]::before {
   background-color: var(--op-harness-${k});
   -webkit-mask-image: ${mask};
   mask-image: ${mask};
@@ -205,20 +211,25 @@ html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TEST
 }
 
 html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="sidebar-workspace-row-"]:hover [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness] > div::before,
-html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="sidebar-workspace-row-"]:hover [data-op-harness-dot]::before {
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="sidebar-workspace-row-"]:hover [data-testid="workspace-status-indicator-done"][data-op-harness-dot]::before {
   transform: scale(1.06);
 }
 
-/* Group-by-Project mode: replace idle dot on workspace rows with crisp 14x14 Harness icon (keeps running/alert indicators intact) */
-html[data-obsidian-prism][data-op-harness-icons="on"] [data-op-harness-dot] {
+/*
+ * Group-by-Project mode: replace ONLY the idle dot (workspace-status-indicator-done)
+ * with a crisp 14x14 Harness icon. Scoping strictly to [data-testid="workspace-status-indicator-done"]
+ * ensures React reusing the same DOM <div> when transitioning done -> running/loading/needs_input/attention
+ * can NEVER hide the live spinning StatusRing or alert badge.
+ */
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid="workspace-status-indicator-done"][data-op-harness-dot] {
   position: relative !important;
 }
 
-html[data-obsidian-prism][data-op-harness-icons="on"] [data-op-harness-dot] > * {
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid="workspace-status-indicator-done"][data-op-harness-dot] > * {
   display: none !important;
 }
 
-html[data-obsidian-prism][data-op-harness-icons="on"] [data-op-harness-dot]::before {
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid="workspace-status-indicator-done"][data-op-harness-dot]::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -461,6 +472,17 @@ export function createSidebarHarnessIconController(
     }
 
     // 2. Group-by-Project rows (render workspace-status-indicator-done idle dot instead of project icon)
+    // First strip stale data-op-harness-dot from any reused DOM element whose testid changed away from "done".
+    const staleDots = document.querySelectorAll(
+      '[data-op-harness-dot]:not([data-testid="workspace-status-indicator-done"])',
+    );
+    for (let i = 0; i < staleDots.length; i++) {
+      const el = staleDots[i];
+      if (el && el.dataset.opHarnessDot !== undefined) {
+        delete el.dataset.opHarnessDot;
+      }
+    }
+
     const rowNodes = document.querySelectorAll(`[data-testid^="${WORKSPACE_ROW_PREFIX}"]`);
     for (let i = 0; i < rowNodes.length; i++) {
       const row = rowNodes[i];
@@ -487,8 +509,20 @@ export function createSidebarHarnessIconController(
   ): boolean {
     for (let i = 0; i < records.length; i++) {
       const rec = records[i];
-      if (!rec || rec.addedNodes.length === 0) continue;
+      if (!rec) continue;
       const t = rec.target;
+      if (rec.type === "attributes") {
+        const tid = t?.getAttribute?.("data-testid") ?? "";
+        if (
+          tid.startsWith("workspace-status-indicator-") ||
+          tid.startsWith(ICON_TESTID_PREFIX) ||
+          tid.startsWith(WORKSPACE_ROW_PREFIX)
+        ) {
+          return true;
+        }
+        continue;
+      }
+      if (rec.addedNodes.length === 0) continue;
       if (t?.closest?.(NON_SIDEBAR_HOT_SELECTOR)) continue;
       if (t?.closest?.(SIDEBAR_LIST_SELECTOR)) return true;
 
@@ -553,7 +587,12 @@ export function createSidebarHarnessIconController(
         // when switching grouping mode (Project <-> Status) or expanding sections.
         syncDom();
       });
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-testid"],
+      });
     }
   }
 
