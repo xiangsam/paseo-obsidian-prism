@@ -161,6 +161,77 @@ export function createTuiHandoffController(
       }
     }
 
+    async function openAgentChatAfterReturn(
+      workspaceId: string,
+      terminalTab: PluginLayoutTab,
+      resolvedAgentId: string,
+      agentWorkspaceId?: string,
+    ) {
+      // Ensure client session store has hydrated the agent (important right after fresh import
+      // or when reusing an existing agent owned by another workspace sharing the same cwd).
+      const refreshed = await client.paseo.agents
+        .ref(resolvedAgentId)
+        .refresh()
+        .catch(() => null);
+      const targetWorkspaceId =
+        agentWorkspaceId ?? refreshed?.agent?.workspaceId ?? workspaceId;
+
+      let composer = client.composers({ agentId: resolvedAgentId })[0] ?? null;
+      if (!composer) {
+        const deadline = Date.now() + 1_500;
+        while (!composer && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 80));
+          try {
+            composer = client.composers({ agentId: resolvedAgentId })[0] ?? null;
+          } catch {
+            break;
+          }
+        }
+      }
+
+      const currentLayout = client.workspaceLayout(workspaceId);
+
+      if (targetWorkspaceId === workspaceId) {
+        const placement = terminalTab.paneId
+          ? ({ type: "pane", paneId: terminalTab.paneId } as const)
+          : ({ type: "focused" } as const);
+
+        try {
+          currentLayout.open(
+            { panelId: "paseo/agent", params: { agentId: resolvedAgentId } },
+            { placement },
+          );
+          currentLayout.close(terminalTab.id);
+        } catch {
+          if (composer) {
+            void composer.focus().catch(() => undefined);
+          }
+        }
+        return;
+      }
+
+      // Cross-workspace agent: Paseo's workspace layout reconciler immediately prunes any
+      // agent tab that does not belong to `workspaceId`. Close the finished terminal tab here,
+      // ensure the agent tab is open in its owning workspace, and call `composer.focus()`
+      // which invokes Paseo's native `navigateToAgent()` to jump straight to that workspace & tab.
+      try {
+        currentLayout.close(terminalTab.id);
+      } catch {
+        // Ignore if already closed
+      }
+      try {
+        client.workspaceLayout(targetWorkspaceId).open(
+          { panelId: "paseo/agent", params: { agentId: resolvedAgentId } },
+          { placement: { type: "focused" } },
+        );
+      } catch {
+        // Target workspace layout initializes on navigation
+      }
+      if (composer) {
+        void composer.focus().catch(() => undefined);
+      }
+    }
+
     async function switchTuiTabBackToChat(
       workspaceId: string,
       terminalTab: PluginLayoutTab,
@@ -194,30 +265,12 @@ export function createTuiHandoffController(
         const resolvedAgentId = res.agentId ?? agentId;
         if (!resolvedAgentId) return;
 
-        const layout = client.workspaceLayout(workspaceId);
-        const placement = terminalTab.paneId
-          ? ({ type: "pane", paneId: terminalTab.paneId } as const)
-          : ({ type: "focused" } as const);
-
-        try {
-          layout.open(
-            { panelId: "paseo/agent", params: { agentId: resolvedAgentId } },
-            { placement },
-          );
-          layout.close(terminalTab.id);
-        } catch {
-          if (res.agentWorkspaceId && res.agentWorkspaceId !== workspaceId) {
-            try {
-              client.workspaceLayout(res.agentWorkspaceId).open(
-                { panelId: "paseo/agent", params: { agentId: resolvedAgentId } },
-                { placement: { type: "focused" } },
-              );
-              layout.close(terminalTab.id);
-            } catch {
-              // Ignore fallback layout errors
-            }
-          }
-        }
+        await openAgentChatAfterReturn(
+          workspaceId,
+          terminalTab,
+          resolvedAgentId,
+          res.agentWorkspaceId,
+        );
       } finally {
         busyWorkspaces.delete(workspaceId);
         controllers.get(workspaceId)?.refreshButton();

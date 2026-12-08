@@ -180,8 +180,14 @@ export default function contribute(server: PluginServerContext) {
         // Terminal may already have exited; proceed with reloading the agent session.
       }
       try {
-        await paseo.agents.ref(resolvedAgentId).reload();
-        return { ok: true, agentId: resolvedAgentId, imported: false };
+        const reloaded = await paseo.agents.ref(resolvedAgentId).reload();
+        const agentWorkspaceId = reloaded?.agent?.workspaceId ?? undefined;
+        return {
+          ok: true,
+          agentId: resolvedAgentId,
+          ...(agentWorkspaceId ? { agentWorkspaceId } : {}),
+          imported: false,
+        };
       } catch (error) {
         return {
           ok: false,
