@@ -64,6 +64,16 @@ function extractExplicitSession(text: string): {
   if (ocMatch?.[1]) {
     return { provider: "opencode", sessionId: ocMatch[1] };
   }
+  // Pi artifact / session path shown on screen (e.g. ~/.pi/agent/sessions/--...--/rex-adapter/<uuid>/...)
+  const piPathMatches = Array.from(
+    text.matchAll(
+      /\.pi\/agent\/sessions\/[^/\s]+\/(?:rex-adapter\/)?(?:[^/\s]+_)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi,
+    ),
+  );
+  const lastPiPath = piPathMatches[piPathMatches.length - 1];
+  if (lastPiPath?.[1]) {
+    return { provider: "pi", sessionId: lastPiPath[1] };
+  }
   return null;
 }
 
@@ -99,6 +109,10 @@ function detectProviderFromTerminal(name: string, capturedText: string): Support
     combined.includes("pi-coding-agent") ||
     combined.includes("oh-my-pi") ||
     combined.includes("pi --session") ||
+    combined.includes(".pi/agent/sessions/") ||
+    combined.includes("/rex-tasks") ||
+    (combined.includes("compacted from") && combined.includes("ctrl+o to expand")) ||
+    (/↑\d/.test(tail) && /↓\d/.test(tail) && /•\s*(?:off|minimal|low|medium|high|xhigh|max)\b/.test(tail)) ||
     combined.includes("π ")
   ) {
     return "pi";
@@ -177,24 +191,45 @@ async function scanClaudeSessions(cwd: string): Promise<DetectedTerminalSession[
 async function scanPiSessions(cwd: string): Promise<DetectedTerminalSession[]> {
   const base = path.join(os.homedir(), ".pi", "agent", "sessions");
   const normCwd = normalizeDir(cwd);
-  const encoded = `--${normCwd.replace(/^[/\\]+/, "").replace(/[/\\_]/g, "-")}--`;
-  const dir = path.join(base, encoded);
+  // Pi preserves underscores and dots in session dir names, only replacing path separators & colons with '-'.
+  const stripped = normCwd.replace(/^[/\\]+/, "");
+  const encodedExact = `--${stripped.replace(/[/\\:]/g, "-")}--`;
+  const encodedLegacy = `--${stripped.replace(/[/\\:_]/g, "-")}--`;
+  const candidateDirs = new Set<string>([
+    path.join(base, encodedExact),
+    path.join(base, encodedLegacy),
+  ]);
 
-  let files: string[];
   try {
-    files = await readdir(dir);
+    const entries = await readdir(base, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const lower = entry.name.toLowerCase();
+      if (lower === encodedExact.toLowerCase() || lower === encodedLegacy.toLowerCase()) {
+        candidateDirs.add(path.join(base, entry.name));
+      }
+    }
   } catch {
-    return [];
+    // Base dir may not exist
   }
 
   const withStats: Array<{ file: string; full: string; mtimeMs: number }> = [];
-  for (const file of files) {
-    if (!file.endsWith(".jsonl")) continue;
-    const full = path.join(dir, file);
-    const st = await stat(full).catch(() => null);
-    if (!st || !st.isFile() || st.size === 0) continue;
-    withStats.push({ file, full, mtimeMs: st.mtimeMs });
+  for (const dir of candidateDirs) {
+    let files: string[];
+    try {
+      files = await readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      if (!file.endsWith(".jsonl")) continue;
+      const full = path.join(dir, file);
+      const st = await stat(full).catch(() => null);
+      if (!st || !st.isFile() || st.size === 0) continue;
+      withStats.push({ file, full, mtimeMs: st.mtimeMs });
+    }
   }
+  if (withStats.length === 0) return [];
   withStats.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
   const results: DetectedTerminalSession[] = [];
@@ -440,6 +475,13 @@ export async function promoteTerminalSessionToChat(input: {
 
   // Import the native CLI session into Paseo via the official paseo CLI.
   const paseoBin = await resolvePaseoCliBin();
+  const extraPath = [
+    path.dirname(process.execPath),
+    "/usr/local/bin",
+    "/opt/homebrew/bin",
+    path.join(os.homedir(), ".local", "bin"),
+  ].join(path.delimiter);
+  const mergedPath = process.env.PATH ? `${process.env.PATH}${path.delimiter}${extraPath}` : extraPath;
   try {
     const { stdout } = await execFileAsync(
       paseoBin,
@@ -456,6 +498,7 @@ export async function promoteTerminalSessionToChat(input: {
       {
         timeout: 25_000,
         maxBuffer: 2 * 1024 * 1024,
+        env: { ...process.env, PATH: mergedPath },
       },
     );
 

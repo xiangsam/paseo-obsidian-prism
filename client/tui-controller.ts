@@ -51,6 +51,21 @@ export function createTuiHandoffController(
       string,
       { reason: "agent-running" | "terminal-busy"; timer: ReturnType<typeof setTimeout> }
     >();
+    const transientErrors = new Map<
+      string,
+      { message: string; timer: ReturnType<typeof setTimeout> }
+    >();
+
+    function flashButtonError(workspaceId: string, key: string, message: string) {
+      const existing = transientErrors.get(key);
+      if (existing) clearTimeout(existing.timer);
+      const timer = setTimeout(() => {
+        transientErrors.delete(key);
+        controllers.get(workspaceId)?.refreshButton();
+      }, 4_500);
+      transientErrors.set(key, { message, timer });
+      controllers.get(workspaceId)?.refreshButton();
+    }
 
     function armForceConfirm(
       workspaceId: string,
@@ -168,6 +183,9 @@ export function createTuiHandoffController(
         if (!res.ok) {
           if (res.conflict) {
             armForceConfirm(workspaceId, confirmKey, res.conflictReason ?? "terminal-busy");
+          } else if (res.error) {
+            console.warn("[paseo-obsidian-prism] return-to-chat failed:", res.error);
+            flashButtonError(workspaceId, confirmKey, res.error);
           }
           return;
         }
@@ -202,15 +220,24 @@ export function createTuiHandoffController(
       ) {
         const terminalId = focused.params.terminalId;
         const mappedAgentId = getAgentForTerminal(terminalId);
-        const confirmPending = pendingForceConfirm.has(`term:${workspaceId}:${terminalId}`);
+        const termKey = `term:${workspaceId}:${terminalId}`;
+        const confirmPending = pendingForceConfirm.has(termKey);
+        const transientErr = transientErrors.get(termKey);
         return {
           title: confirmPending
             ? msg("tui_conflictTermBusyTitle")
-            : msg("tui_toggleToChatTitle"),
+            : transientErr
+              ? transientErr.message
+              : msg("tui_toggleToChatTitle"),
           label: confirmPending
             ? msg("tui_confirmForceToChat")
-            : msg("tui_toggleToChat"),
-          icon: confirmPending ? ("AlertTriangle" as const) : ("MessageSquare" as const),
+            : transientErr
+              ? msg("tui_switchFailed")
+              : msg("tui_toggleToChat"),
+          icon:
+            confirmPending || transientErr
+              ? ("AlertTriangle" as const)
+              : ("MessageSquare" as const),
           disabled: busy,
           behavior: {
             kind: "action" as const,
@@ -458,6 +485,10 @@ export function createTuiHandoffController(
         clearTimeout(pending.timer);
       }
       pendingForceConfirm.clear();
+      for (const err of transientErrors.values()) {
+        clearTimeout(err.timer);
+      }
+      transientErrors.clear();
       for (const ctrl of controllers.values()) {
         ctrl.unsubscribeLayout();
         ctrl.button.remove();
