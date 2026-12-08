@@ -199,11 +199,25 @@ export function createTuiHandoffController(
           ? ({ type: "pane", paneId: terminalTab.paneId } as const)
           : ({ type: "focused" } as const);
 
-        layout.open(
-          { panelId: "paseo/agent", params: { agentId: resolvedAgentId } },
-          { placement },
-        );
-        layout.close(terminalTab.id);
+        try {
+          layout.open(
+            { panelId: "paseo/agent", params: { agentId: resolvedAgentId } },
+            { placement },
+          );
+          layout.close(terminalTab.id);
+        } catch {
+          if (res.agentWorkspaceId && res.agentWorkspaceId !== workspaceId) {
+            try {
+              client.workspaceLayout(res.agentWorkspaceId).open(
+                { panelId: "paseo/agent", params: { agentId: resolvedAgentId } },
+                { placement: { type: "focused" } },
+              );
+              layout.close(terminalTab.id);
+            } catch {
+              // Ignore fallback layout errors
+            }
+          }
+        }
       } finally {
         busyWorkspaces.delete(workspaceId);
         controllers.get(workspaceId)?.refreshButton();

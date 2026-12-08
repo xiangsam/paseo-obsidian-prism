@@ -417,6 +417,7 @@ export async function promoteTerminalSessionToChat(input: {
 }): Promise<{
   ok: boolean;
   agentId?: string;
+  agentWorkspaceId?: string;
   provider?: string;
   imported?: boolean;
   error?: string;
@@ -446,27 +447,48 @@ export async function promoteTerminalSessionToChat(input: {
     };
   }
 
-  // First check whether Paseo already has an active agent bound to this native sessionId.
+  // First check whether Paseo already has an active agent bound to this native sessionId
+  // (preferring the current workspace, but also matching across workspaces sharing the same cwd
+  // so Paseo never rejects with "Provider session is already imported").
   const activeBefore = await paseo.agents.list({ scope: "active" }).catch(() => ({ entries: [] }));
   const beforeIds = new Set(activeBefore.entries.map((e) => e.agent.id));
 
-  for (const entry of activeBefore.entries) {
-    if (entry.agent.archivedAt) continue;
-    if (workspaceId && entry.agent.workspaceId && entry.agent.workspaceId !== workspaceId) {
-      continue;
+  const findBoundAgent = async (
+    entries: typeof activeBefore.entries,
+    preferWorkspaceId?: string,
+  ): Promise<{ id: string; workspaceId?: string } | null> => {
+    let crossWorkspaceMatch: { id: string; workspaceId?: string } | null = null;
+    for (const entry of entries) {
+      if (entry.agent.archivedAt) continue;
+      const info = await resolveAgentTuiInfo(entry.agent, entry.agent.title ?? null).catch(() => null);
+      if (info?.sessionId && info.sessionId === detected.sessionId) {
+        const match = {
+          id: entry.agent.id,
+          workspaceId: entry.agent.workspaceId ?? undefined,
+        };
+        if (!preferWorkspaceId || entry.agent.workspaceId === preferWorkspaceId) {
+          return match;
+        }
+        if (!crossWorkspaceMatch) {
+          crossWorkspaceMatch = match;
+        }
+      }
     }
-    const info = await resolveAgentTuiInfo(entry.agent, entry.agent.title ?? null).catch(() => null);
-    if (info?.sessionId && info.sessionId === detected.sessionId) {
-      await termRef.kill().catch(() => undefined);
-      await sleep(250);
-      await paseo.agents.ref(entry.agent.id).reload().catch(() => undefined);
-      return {
-        ok: true,
-        agentId: entry.agent.id,
-        provider: detected.provider,
-        imported: false,
-      };
-    }
+    return crossWorkspaceMatch;
+  };
+
+  const existingMatch = await findBoundAgent(activeBefore.entries, workspaceId);
+  if (existingMatch) {
+    await termRef.kill().catch(() => undefined);
+    await sleep(250);
+    await paseo.agents.ref(existingMatch.id).reload().catch(() => undefined);
+    return {
+      ok: true,
+      agentId: existingMatch.id,
+      ...(existingMatch.workspaceId ? { agentWorkspaceId: existingMatch.workspaceId } : {}),
+      provider: detected.provider,
+      imported: false,
+    };
   }
 
   // Gracefully stop the CLI terminal so it flushes its latest session transcript and releases locks.
@@ -503,15 +525,21 @@ export async function promoteTerminalSessionToChat(input: {
     );
 
     let importedAgentId = parseImportedAgentId(stdout);
+    let importedWorkspaceId: string | undefined;
     if (!importedAgentId) {
       const activeAfter = await paseo.agents.list({ scope: "active" }).catch(() => ({ entries: [] }));
-      const newlyAdded = activeAfter.entries.find(
-        (e) =>
-          !beforeIds.has(e.agent.id) &&
-          !e.agent.archivedAt &&
-          (!workspaceId || e.agent.workspaceId === workspaceId),
-      );
+      const newlyAdded =
+        activeAfter.entries.find(
+          (e) =>
+            !beforeIds.has(e.agent.id) &&
+            !e.agent.archivedAt &&
+            (!workspaceId || e.agent.workspaceId === workspaceId),
+        ) ??
+        activeAfter.entries.find(
+          (e) => !beforeIds.has(e.agent.id) && !e.agent.archivedAt,
+        );
       importedAgentId = newlyAdded?.agent.id ?? null;
+      importedWorkspaceId = newlyAdded?.agent.workspaceId ?? undefined;
     }
 
     if (!importedAgentId) {
@@ -522,15 +550,36 @@ export async function promoteTerminalSessionToChat(input: {
       };
     }
 
+    if (!importedWorkspaceId) {
+      const refreshed = await paseo.agents.ref(importedAgentId).refresh().catch(() => null);
+      importedWorkspaceId = refreshed?.agent?.workspaceId ?? undefined;
+    }
+
     return {
       ok: true,
       agentId: importedAgentId,
+      ...(importedWorkspaceId ? { agentWorkspaceId: importedWorkspaceId } : {}),
       provider: detected.provider,
       imported: true,
     };
   } catch (err) {
     const message =
       err instanceof Error ? err.message : String(err);
+    // Recovery if another workspace (or a concurrent click) already imported this exact provider session
+    if (/already imported/i.test(message)) {
+      const allAfter = await paseo.agents.list({ scope: "active" }).catch(() => ({ entries: [] }));
+      const recovered = await findBoundAgent(allAfter.entries, workspaceId);
+      if (recovered) {
+        await paseo.agents.ref(recovered.id).reload().catch(() => undefined);
+        return {
+          ok: true,
+          agentId: recovered.id,
+          ...(recovered.workspaceId ? { agentWorkspaceId: recovered.workspaceId } : {}),
+          provider: detected.provider,
+          imported: false,
+        };
+      }
+    }
     return {
       ok: false,
       provider: detected.provider,
