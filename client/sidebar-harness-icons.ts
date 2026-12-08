@@ -6,9 +6,16 @@ import { Platform } from "react-native";
 
 interface MinimalDomElement {
   dataset: Record<string, string | undefined>;
+  tagName?: string;
   getAttribute?(name: string): string | null;
+  closest?(selector: string): MinimalDomElement | null;
   querySelector?(selector: string): MinimalDomElement | null;
   querySelectorAll?(selector: string): ArrayLike<MinimalDomElement>;
+}
+
+interface MinimalDomMutationRecord {
+  target: MinimalDomElement | null;
+  addedNodes: ArrayLike<MinimalDomElement>;
 }
 
 interface MinimalDomDocument {
@@ -27,12 +34,17 @@ interface MinimalDomObserver {
 
 declare const document: MinimalDomDocument | undefined;
 declare const MutationObserver:
-  | (new (cb: () => void) => MinimalDomObserver)
+  | (new (cb: (records: readonly MinimalDomMutationRecord[]) => void) => MinimalDomObserver)
   | undefined;
 declare const requestAnimationFrame: ((cb: () => void) => number) | undefined;
 declare const cancelAnimationFrame: ((id: number) => void) | undefined;
 
 const ICON_TESTID_PREFIX = "sidebar-row-project-icon-";
+const WORKSPACE_ROW_PREFIX = "sidebar-workspace-row-";
+const SIDEBAR_LIST_SELECTOR =
+  '[data-testid="sidebar-status-list-scroll"], [data-testid="sidebar-project-workspace-list-scroll"], [data-testid="sidebar-pinned-list"], [data-testid="sidebar-project-list"]';
+const NON_SIDEBAR_HOT_SELECTOR =
+  '[data-testid="message-input-root"], [data-testid="agent-timeline"], [data-testid="chat-timeline"], [data-paseo-markdown-tag]';
 
 function svgMaskDataUri(svg: string): string {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
@@ -134,7 +146,8 @@ function buildHarnessRulesCss(): string {
 
   const perProviderRules = Object.entries(HARNESS_SVG_MASKS)
     .map(
-      ([k, mask]) => `html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness="${k}"] > div::before {
+      ([k, mask]) => `html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness="${k}"] > div::before,
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-op-harness-dot="${k}"]::before {
   background-color: var(--op-harness-${k});
   -webkit-mask-image: ${mask};
   mask-image: ${mask};
@@ -191,8 +204,32 @@ html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TEST
   transition: transform 140ms ease, opacity 140ms ease;
 }
 
-html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="sidebar-workspace-row-"]:hover [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness] > div::before {
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="sidebar-workspace-row-"]:hover [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness] > div::before,
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="sidebar-workspace-row-"]:hover [data-op-harness-dot]::before {
   transform: scale(1.06);
+}
+
+/* Group-by-Project mode: replace idle dot on workspace rows with crisp 14x14 Harness icon (keeps running/alert indicators intact) */
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-op-harness-dot] {
+  position: relative !important;
+}
+
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-op-harness-dot] > * {
+  display: none !important;
+}
+
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-op-harness-dot]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: 14px 14px;
+  mask-size: 14px 14px;
+  pointer-events: none;
+  transition: transform 140ms ease, opacity 140ms ease;
 }
 
 ${perProviderRules}
@@ -392,24 +429,28 @@ export function createSidebarHarnessIconController(
     }
   }
 
+  function resolveWorkspaceHarness(workspaceKey: string): string | undefined {
+    const colonIdx = workspaceKey.indexOf(":");
+    const serverId = colonIdx > 0 ? workspaceKey.slice(0, colonIdx) : "";
+    if (serverId) {
+      ensureHostSubscribed(serverId);
+    }
+    const tracker = serverId ? hostTrackers.get(serverId) : undefined;
+    return workspaceHarness.get(workspaceKey) ?? (tracker?.loaded ? "folder" : undefined);
+  }
+
   function syncDom(): void {
     if (!enabled || disposed || typeof document === "undefined") return;
-    const nodes = document.querySelectorAll(`[data-testid^="${ICON_TESTID_PREFIX}"]`);
-    for (let i = 0; i < nodes.length; i++) {
-      const el = nodes[i];
+
+    // 1. Group-by-Status & Pinned rows (render ProjectStatusIndicator with sidebar-row-project-icon-*)
+    const iconNodes = document.querySelectorAll(`[data-testid^="${ICON_TESTID_PREFIX}"]`);
+    for (let i = 0; i < iconNodes.length; i++) {
+      const el = iconNodes[i];
       if (!el) continue;
       const testId = el.getAttribute?.("data-testid") ?? "";
       if (!testId.startsWith(ICON_TESTID_PREFIX)) continue;
       const workspaceKey = testId.slice(ICON_TESTID_PREFIX.length);
-      const colonIdx = workspaceKey.indexOf(":");
-      const serverId = colonIdx > 0 ? workspaceKey.slice(0, colonIdx) : "";
-      if (serverId) {
-        ensureHostSubscribed(serverId);
-      }
-
-      const tracker = serverId ? hostTrackers.get(serverId) : undefined;
-      const harness =
-        workspaceHarness.get(workspaceKey) ?? (tracker?.loaded ? "folder" : undefined);
+      const harness = resolveWorkspaceHarness(workspaceKey);
       if (harness) {
         if (el.dataset.opHarness !== harness) {
           el.dataset.opHarness = harness;
@@ -418,6 +459,64 @@ export function createSidebarHarnessIconController(
         delete el.dataset.opHarness;
       }
     }
+
+    // 2. Group-by-Project rows (render workspace-status-indicator-done idle dot instead of project icon)
+    const rowNodes = document.querySelectorAll(`[data-testid^="${WORKSPACE_ROW_PREFIX}"]`);
+    for (let i = 0; i < rowNodes.length; i++) {
+      const row = rowNodes[i];
+      if (!row) continue;
+      const rowTestId = row.getAttribute?.("data-testid") ?? "";
+      if (!rowTestId.startsWith(WORKSPACE_ROW_PREFIX)) continue;
+      const workspaceKey = rowTestId.slice(WORKSPACE_ROW_PREFIX.length);
+      const harness = resolveWorkspaceHarness(workspaceKey);
+
+      const doneDot = row.querySelector?.('[data-testid="workspace-status-indicator-done"]');
+      if (!doneDot) continue;
+      if (harness && harness !== "folder") {
+        if (doneDot.dataset.opHarnessDot !== harness) {
+          doneDot.dataset.opHarnessDot = harness;
+        }
+      } else if (doneDot.dataset.opHarnessDot !== undefined) {
+        delete doneDot.dataset.opHarnessDot;
+      }
+    }
+  }
+
+  function isRelevantSidebarMutation(
+    records: readonly MinimalDomMutationRecord[],
+  ): boolean {
+    for (let i = 0; i < records.length; i++) {
+      const rec = records[i];
+      if (!rec || rec.addedNodes.length === 0) continue;
+      const t = rec.target;
+      if (t?.closest?.(NON_SIDEBAR_HOT_SELECTOR)) continue;
+      if (t?.closest?.(SIDEBAR_LIST_SELECTOR)) return true;
+
+      for (let j = 0; j < rec.addedNodes.length; j++) {
+        const added = rec.addedNodes[j];
+        if (!added || added.tagName?.toUpperCase() !== "DIV") continue;
+        const tid = added.getAttribute?.("data-testid") ?? "";
+        if (
+          tid.startsWith(ICON_TESTID_PREFIX) ||
+          tid.startsWith(WORKSPACE_ROW_PREFIX) ||
+          tid === "sidebar-status-list-scroll" ||
+          tid === "sidebar-project-workspace-list-scroll" ||
+          tid === "sidebar-pinned-list" ||
+          tid === "sidebar-project-list" ||
+          tid === "workspace-status-indicator-done"
+        ) {
+          return true;
+        }
+        if (
+          added.querySelector?.(
+            `[data-testid^="${ICON_TESTID_PREFIX}"], [data-testid^="${WORKSPACE_ROW_PREFIX}"]`,
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   function scheduleDomSync(): void {
@@ -434,10 +533,12 @@ export function createSidebarHarnessIconController(
 
   function clearAllDomMarkers(): void {
     if (typeof document === "undefined") return;
-    const nodes = document.querySelectorAll("[data-op-harness]");
+    const nodes = document.querySelectorAll("[data-op-harness], [data-op-harness-dot]");
     for (let i = 0; i < nodes.length; i++) {
       const el = nodes[i];
-      if (el) delete el.dataset.opHarness;
+      if (!el) continue;
+      if (el.dataset.opHarness !== undefined) delete el.dataset.opHarness;
+      if (el.dataset.opHarnessDot !== undefined) delete el.dataset.opHarnessDot;
     }
   }
 
@@ -446,12 +547,13 @@ export function createSidebarHarnessIconController(
     syncDom();
 
     if (!observer && typeof MutationObserver === "function" && document.body) {
-      const target =
-        document.querySelector('[data-testid="sidebar-nav-scroll"]') ?? document.body;
-      observer = new MutationObserver(() => {
-        scheduleDomSync();
+      observer = new MutationObserver((records) => {
+        if (!isRelevantSidebarMutation(records)) return;
+        // Run synchronously in the mutation microtask (pre-paint) to avoid 1-frame flicker
+        // when switching grouping mode (Project <-> Status) or expanding sections.
+        syncDom();
       });
-      observer.observe(target, { childList: true, subtree: true });
+      observer.observe(document.body, { childList: true, subtree: true });
     }
   }
 
