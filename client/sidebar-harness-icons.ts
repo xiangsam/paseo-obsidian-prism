@@ -73,12 +73,15 @@ const HARNESS_SVG_MASKS: Record<string, string> = {
   bot: svgMaskDataUri(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>',
   ),
+  folder: svgMaskDataUri(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+  ),
 };
 
 const HARNESS_COLORS_DARK: Record<string, string> = {
-  claude: "#E07A5F",
-  codex: "#D8E0EA",
-  pi: "#9598FF",
+  claude: "#DE7356",
+  codex: "#D8DEE9",
+  pi: "#9B9EFF",
   opencode: "#7CC4FA",
   antigravity: "#B096FF",
   kiro: "#A78BFA",
@@ -87,6 +90,7 @@ const HARNESS_COLORS_DARK: Record<string, string> = {
   gemini: "#60A5FA",
   cursor: "#E2E8F0",
   bot: "#9CA3AF",
+  folder: "var(--op-monogram-fg, #8E95A5)",
 };
 
 const HARNESS_COLORS_LIGHT: Record<string, string> = {
@@ -101,6 +105,7 @@ const HARNESS_COLORS_LIGHT: Record<string, string> = {
   gemini: "#2563EB",
   cursor: "#1E293B",
   bot: "#64748B",
+  folder: "var(--op-monogram-fg, #64748B)",
 };
 
 export function normalizeHarnessProvider(raw: string | null | undefined): string {
@@ -151,11 +156,20 @@ ${lightVars}
 
 html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness] > div {
   position: relative !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
 }
 
-html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness] > div > :first-child:not([data-testid="project-status-badge"]) {
-  opacity: 0 !important;
-  pointer-events: none !important;
+/*
+ * Paseo wraps ProjectIconView in withUnistyles(), which emits an intermediate
+ * <div style="display: contents">. Setting opacity: 0 on a display:contents
+ * wrapper is a CSS no-op, so we must use display: none !important to completely
+ * remove the colored project box / initial tile while preserving the sibling
+ * [data-testid="project-status-badge"] running/attention overlay.
+ */
+html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness] > div > :not([data-testid="project-status-badge"]) {
+  display: none !important;
 }
 
 html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness] > div > [data-testid="project-status-badge"] {
@@ -165,14 +179,14 @@ html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TEST
 html[data-obsidian-prism][data-op-harness-icons="on"] [data-testid^="${ICON_TESTID_PREFIX}"][data-op-harness] > div::before {
   content: "";
   position: absolute;
-  inset: 1px;
+  inset: 0;
   z-index: 1;
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
   -webkit-mask-position: center;
   mask-position: center;
-  -webkit-mask-size: 15px 15px;
-  mask-size: 15px 15px;
+  -webkit-mask-size: 16px 16px;
+  mask-size: 16px 16px;
   pointer-events: none;
   transition: transform 140ms ease, opacity 140ms ease;
 }
@@ -200,6 +214,7 @@ interface TrackedAgent {
 
 interface HostTracker {
   agents: Map<string, TrackedAgent>;
+  loaded: boolean;
   cleanup: () => void;
 }
 
@@ -312,6 +327,7 @@ export function createSidebarHarnessIconController(
 
     const tracker: HostTracker = {
       agents,
+      loaded: false,
       cleanup: () => {
         trackerDisposed = true;
         try {
@@ -359,6 +375,7 @@ export function createSidebarHarnessIconController(
             const parsed = toTrackedAgent(entry.agent as unknown as Record<string, unknown>);
             if (parsed) agents.set(parsed.id, parsed);
           }
+          tracker.loaded = true;
           recomputeHostWorkspaces(serverId);
         })
         .catch(() => {
@@ -366,6 +383,7 @@ export function createSidebarHarnessIconController(
           if (!trackerDisposed) {
             tracker.cleanup();
             hostTrackers.delete(serverId);
+            scheduleDomSync();
           }
         });
     } catch {
@@ -384,12 +402,14 @@ export function createSidebarHarnessIconController(
       if (!testId.startsWith(ICON_TESTID_PREFIX)) continue;
       const workspaceKey = testId.slice(ICON_TESTID_PREFIX.length);
       const colonIdx = workspaceKey.indexOf(":");
-      if (colonIdx > 0) {
-        const serverId = workspaceKey.slice(0, colonIdx);
+      const serverId = colonIdx > 0 ? workspaceKey.slice(0, colonIdx) : "";
+      if (serverId) {
         ensureHostSubscribed(serverId);
       }
 
-      const harness = workspaceHarness.get(workspaceKey);
+      const tracker = serverId ? hostTrackers.get(serverId) : undefined;
+      const harness =
+        workspaceHarness.get(workspaceKey) ?? (tracker?.loaded ? "folder" : undefined);
       if (harness) {
         if (el.dataset.opHarness !== harness) {
           el.dataset.opHarness = harness;
