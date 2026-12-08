@@ -23,6 +23,7 @@ export const ObsidianPrismEffectsSchema = z.object({
   glassBlur: z.boolean().default(true),
   prismFocus: z.boolean().default(true),
   sidebarPolish: z.boolean().default(true),
+  sidebarHarnessIcons: z.boolean().default(true),
   composerPolish: z.boolean().default(true),
   smoothTransitions: z.boolean().default(true),
   fontPreset: FontPresetSchema.default("obsidian"),

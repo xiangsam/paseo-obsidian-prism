@@ -14,6 +14,11 @@ import {
   setTuiHandoffEnabled,
   subscribeTuiHandoffEnabled,
 } from "./client/tui-handoff-state";
+import {
+  createSidebarHarnessIconController,
+  setSidebarHarnessIconsEnabled,
+  subscribeSidebarHarnessIconsEnabled,
+} from "./client/sidebar-harness-icons";
 import { installPrismWebEffects, updatePrismWebEffects } from "./client/web";
 import {
   DEFAULT_EFFECTS_SETTINGS,
@@ -139,6 +144,14 @@ export default function contribute(client: PluginClientContext) {
   const unsubTuiToggle = subscribeTuiHandoffEnabled((enabled) => {
     tuiController.setEnabled(enabled);
   });
+  const harnessIconController = createSidebarHarnessIconController(client);
+  const defaultHarnessEnabled =
+    DEFAULT_EFFECTS_SETTINGS.effectsEnabled && DEFAULT_EFFECTS_SETTINGS.sidebarHarnessIcons;
+  setSidebarHarnessIconsEnabled(defaultHarnessEnabled);
+  harnessIconController.setEnabled(defaultHarnessEnabled);
+  const unsubHarnessToggle = subscribeSidebarHarnessIconsEnabled((enabled) => {
+    harnessIconController.setEnabled(enabled);
+  });
 
   void client
     .rpc(settingsRpc(obsidianPrismEffectsSettings.id).read, {})
@@ -149,6 +162,9 @@ export default function contribute(client: PluginClientContext) {
         setCompactThinkingEnabled(parsed.data.compactThinking);
         setTuiHandoffEnabled(parsed.data.tuiHandoff);
         tuiController.setEnabled(parsed.data.tuiHandoff);
+        const harnessOn = parsed.data.effectsEnabled && parsed.data.sidebarHarnessIcons;
+        setSidebarHarnessIconsEnabled(harnessOn);
+        harnessIconController.setEnabled(harnessOn);
         updatePrismWebEffects(parsed.data);
       }
     })
@@ -159,7 +175,9 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     disposed = true;
     unsubTuiToggle();
+    unsubHarnessToggle();
     tuiController.dispose();
+    harnessIconController.dispose();
     disposeWebEffects();
     for (const remove of removers) {
       remove();

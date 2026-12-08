@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import type { ObsidianPrismEffectsSettings } from "../shared/effects-settings";
+import { SIDEBAR_HARNESS_ICON_CSS } from "./sidebar-harness-icons";
 import {
   OBSIDIAN_PRISM_PRESETS,
   type ObsidianPrismPreset,
@@ -797,6 +798,8 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-n
   background: var(--op-chip-bg) !important;
   box-shadow: inset 0 1px 0 var(--op-specular);
 }
+
+${SIDEBAR_HARNESS_ICON_CSS}
 
 /* 5. Sculpted composer card, tactile selector capsules & restrained glass stop button */
 html[data-obsidian-prism][data-op-composer="on"] [data-op-composer-card="1"] {
@@ -2033,6 +2036,7 @@ function clearRootAttributes(root: MinimalElement): void {
   delete root.dataset.opGlass;
   delete root.dataset.opFocus;
   delete root.dataset.opSidebar;
+  delete root.dataset.opHarnessIcons;
   delete root.dataset.opComposer;
   delete root.dataset.opMotion;
   delete root.dataset.opFont;
@@ -2085,6 +2089,7 @@ function syncDocumentAttributes(ctrl: WebEffectsController): void {
   root.dataset.opGlass = ctrl.settings.glassBlur ? "on" : "off";
   root.dataset.opFocus = ctrl.settings.prismFocus ? "on" : "off";
   root.dataset.opSidebar = ctrl.settings.sidebarPolish ? "on" : "off";
+  root.dataset.opHarnessIcons = ctrl.settings.sidebarHarnessIcons ? "on" : "off";
   root.dataset.opComposer = ctrl.settings.composerPolish ? "on" : "off";
   root.dataset.opMotion = ctrl.settings.smoothTransitions ? "on" : "off";
   root.dataset.opFont = ctrl.settings.fontPreset;

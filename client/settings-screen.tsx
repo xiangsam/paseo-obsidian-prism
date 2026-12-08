@@ -23,6 +23,7 @@ import {
 } from "../shared/effects-settings";
 import { OBSIDIAN_PRISM_PRESETS, type ObsidianPrismThemeId } from "../shared/themes";
 import { setCompactThinkingEnabled } from "./thinking";
+import { setSidebarHarnessIconsEnabled } from "./sidebar-harness-icons";
 import { setTuiHandoffEnabled } from "./tui-handoff-state";
 import { messages } from "./translations";
 import { updatePrismWebEffects } from "./web";
@@ -46,6 +47,9 @@ export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProp
       updatePrismWebEffects(settings.values);
       setCompactThinkingEnabled(settings.values.compactThinking);
       setTuiHandoffEnabled(settings.values.tuiHandoff);
+      setSidebarHarnessIconsEnabled(
+        settings.values.effectsEnabled && settings.values.sidebarHarnessIcons,
+      );
     }
   }, [settings.status, settings.status === "ready" ? settings.revision : ""]);
 
@@ -94,6 +98,7 @@ export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProp
     updatePrismWebEffects(next);
     setCompactThinkingEnabled(next.compactThinking);
     setTuiHandoffEnabled(next.tuiHandoff);
+    setSidebarHarnessIconsEnabled(next.effectsEnabled && next.sidebarHarnessIcons);
     await settings.save(next, settings.revision);
   };
 
@@ -257,6 +262,15 @@ export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProp
                 disabled={settings.saving || !settings.values.effectsEnabled}
                 onValueChange={(sidebarPolish) => {
                   void commit({ sidebarPolish });
+                }}
+              />
+              <SettingsSwitch
+                label={t("sidebarHarnessIconsLabel")}
+                hint={t("sidebarHarnessIconsHint")}
+                value={settings.values.sidebarHarnessIcons}
+                disabled={settings.saving || !settings.values.effectsEnabled}
+                onValueChange={(sidebarHarnessIcons) => {
+                  void commit({ sidebarHarnessIcons });
                 }}
               />
               <SettingsSwitch
