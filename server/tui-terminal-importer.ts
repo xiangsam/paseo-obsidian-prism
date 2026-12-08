@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { access, open, readdir, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, open, readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -410,6 +411,215 @@ function parseImportedAgentId(stdout: string): string | null {
   }
 }
 
+
+class DaemonSemanticImportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DaemonSemanticImportError";
+  }
+}
+
+async function resolveLocalDaemonWsTarget(): Promise<{ url: string; token: string } | null> {
+  if (typeof WebSocket !== "function") return null;
+  const paseoHome = process.env.PASEO_HOME?.trim() || path.join(os.homedir(), ".paseo");
+  let listen = "127.0.0.1:6767";
+  try {
+    const raw = await readFile(path.join(paseoHome, "config.json"), "utf8");
+    const parsed = JSON.parse(raw) as { daemon?: { listen?: unknown } };
+    if (typeof parsed?.daemon?.listen === "string" && parsed.daemon.listen.trim()) {
+      listen = parsed.daemon.listen.trim();
+    }
+  } catch {
+    // Use default listen address
+  }
+
+  // Unix domain sockets cannot be dialed via Node's WHATWG WebSocket; let CLI fallback handle them.
+  if (listen.startsWith("/") || listen.startsWith("unix:") || listen.startsWith("ws+unix:")) {
+    return null;
+  }
+
+  const normalizedListen = listen
+    .replace(/^https?:\/\//i, "")
+    .replace(/^wss?:\/\//i, "")
+    .replace(/\/.*$/, "");
+
+  const hostPort = normalizedListen.startsWith(":")
+    ? `127.0.0.1${normalizedListen}`
+    : normalizedListen
+        .replace(/^0\.0\.0\.0:/, "127.0.0.1:")
+        .replace(/^\[::\]:/, "[::1]:");
+
+  let token = "";
+  try {
+    token = (await readFile(path.join(paseoHome, "local-credential"), "utf8")).trim();
+  } catch {
+    // Unauthenticated local daemon or password-only setup
+  }
+
+  return { url: `ws://${hostPort}/ws`, token };
+}
+
+/**
+ * Send `import_agent_request` directly to the local Paseo daemon with an explicit
+ * `workspaceId` so importing a session in a shared-cwd workspace always attaches to the
+ * exact workspace where the terminal lives (the `paseo agent import` CLI currently lacks
+ * a `--workspace` flag and otherwise defaults to the oldest workspace sharing that cwd).
+ *
+ * Returns `null` when local WS transport/auth is unavailable so callers can fall back to CLI.
+ * Throws `DaemonSemanticImportError` when the daemon explicitly rejects the import request.
+ */
+async function importSessionViaLocalDaemonWs(input: {
+  provider: SupportedCliProvider;
+  sessionId: string;
+  cwd: string;
+  workspaceId?: string;
+}): Promise<{ agentId: string; workspaceId?: string } | null> {
+  const target = await resolveLocalDaemonWsTarget();
+  if (!target) return null;
+
+  const requestId = `req_${randomUUID()}`;
+  const clientId = `plugin-tui-import-${randomUUID().slice(0, 8)}`;
+
+  return await new Promise<{ agentId: string; workspaceId?: string } | null>((resolve, reject) => {
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(target.url);
+    } catch {
+      resolve(null);
+      return;
+    }
+
+    let settled = false;
+    let sentImport = false;
+    const finish = (err: Error | null, val: { agentId: string; workspaceId?: string } | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {
+        // Ignore close errors
+      }
+      if (err) reject(err);
+      else resolve(val);
+    };
+
+    const timer = setTimeout(() => {
+      if (sentImport) {
+        finish(new DaemonSemanticImportError("Timed out waiting for daemon import response."), null);
+      } else {
+        finish(null, null);
+      }
+    }, 25_000);
+
+    ws.addEventListener("open", () => {
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "hello",
+            clientId,
+            clientType: "cli",
+            protocolVersion: 1,
+            ...(target.token ? { auth: { kind: "localCredential", token: target.token } } : {}),
+          }),
+        );
+      } catch {
+        finish(null, null);
+      }
+    });
+
+    ws.addEventListener("message", (ev) => {
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(String(ev.data)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (data.type === "hello.rejected") {
+        // Auth mismatch (e.g. password-protected daemon): let CLI fallback handle it.
+        finish(null, null);
+        return;
+      }
+
+      if (data.type !== "session" || !data.message || typeof data.message !== "object") {
+        return;
+      }
+
+      const msg = data.message as Record<string, unknown>;
+      const payload =
+        msg.payload && typeof msg.payload === "object"
+          ? (msg.payload as Record<string, unknown>)
+          : null;
+
+      if (!sentImport && msg.type === "status" && payload?.status === "server_info") {
+        sentImport = true;
+        try {
+          ws.send(
+            JSON.stringify({
+              type: "session",
+              message: {
+                type: "import_agent_request",
+                requestId,
+                providerId: input.provider,
+                providerHandleId: input.sessionId,
+                cwd: input.cwd,
+                ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+              },
+            }),
+          );
+        } catch {
+          finish(null, null);
+        }
+        return;
+      }
+
+      if (msg.type === "status" && payload?.requestId === requestId) {
+        if (payload.status === "agent_resumed") {
+          const agent =
+            payload.agent && typeof payload.agent === "object"
+              ? (payload.agent as Record<string, unknown>)
+              : null;
+          const agentId = typeof agent?.id === "string" ? agent.id : "";
+          const agentWs = typeof agent?.workspaceId === "string" ? agent.workspaceId : undefined;
+          if (agentId) {
+            finish(null, { agentId, ...(agentWs ? { workspaceId: agentWs } : {}) });
+          } else {
+            finish(null, null);
+          }
+          return;
+        }
+        if (payload.status === "agent_create_failed") {
+          const errMsg =
+            typeof payload.error === "string" && payload.error
+              ? payload.error
+              : "Daemon rejected agent import.";
+          finish(new DaemonSemanticImportError(errMsg), null);
+          return;
+        }
+      }
+
+      if (msg.type === "rpc_error" && msg.requestId === requestId) {
+        const errMsg =
+          typeof msg.error === "string"
+            ? msg.error
+            : typeof msg.message === "string"
+              ? msg.message
+              : "Daemon RPC error during agent import.";
+        finish(new DaemonSemanticImportError(errMsg), null);
+      }
+    });
+
+    ws.addEventListener("error", () => {
+      finish(null, null);
+    });
+
+    ws.addEventListener("close", () => {
+      finish(null, null);
+    });
+  });
+}
+
 export async function promoteTerminalSessionToChat(input: {
   paseo: PaseoApi;
   workspaceId?: string;
@@ -495,37 +705,54 @@ export async function promoteTerminalSessionToChat(input: {
   await termRef.kill().catch(() => undefined);
   await sleep(320);
 
-  // Import the native CLI session into Paseo via the official paseo CLI.
-  const paseoBin = await resolvePaseoCliBin();
-  const extraPath = [
-    path.dirname(process.execPath),
-    "/usr/local/bin",
-    "/opt/homebrew/bin",
-    path.join(os.homedir(), ".local", "bin"),
-  ].join(path.delimiter);
-  const mergedPath = process.env.PATH ? `${process.env.PATH}${path.delimiter}${extraPath}` : extraPath;
+  // Prefer local daemon WebSocket import_agent_request so we can pin the exact `workspaceId`
+  // (preventing shared-cwd workspaces from stealing the imported agent). Fall back to the
+  // official `paseo agent import` CLI if local WS transport/auth is unavailable.
   try {
-    const { stdout } = await execFileAsync(
-      paseoBin,
-      [
-        "agent",
-        "import",
-        detected.sessionId,
-        "--provider",
-        detected.provider,
-        "--cwd",
-        detected.cwd,
-        "--json",
-      ],
-      {
-        timeout: 25_000,
-        maxBuffer: 2 * 1024 * 1024,
-        env: { ...process.env, PATH: mergedPath },
-      },
-    );
-
-    let importedAgentId = parseImportedAgentId(stdout);
+    let importedAgentId: string | null = null;
     let importedWorkspaceId: string | undefined;
+
+    const wsImported = await importSessionViaLocalDaemonWs({
+      provider: detected.provider,
+      sessionId: detected.sessionId,
+      cwd: detected.cwd,
+      workspaceId,
+    });
+    if (wsImported) {
+      importedAgentId = wsImported.agentId;
+      importedWorkspaceId = wsImported.workspaceId;
+    } else {
+      const paseoBin = await resolvePaseoCliBin();
+      const extraPath = [
+        path.dirname(process.execPath),
+        "/usr/local/bin",
+        "/opt/homebrew/bin",
+        path.join(os.homedir(), ".local", "bin"),
+      ].join(path.delimiter);
+      const mergedPath = process.env.PATH
+        ? `${process.env.PATH}${path.delimiter}${extraPath}`
+        : extraPath;
+
+      const { stdout } = await execFileAsync(
+        paseoBin,
+        [
+          "agent",
+          "import",
+          detected.sessionId,
+          "--provider",
+          detected.provider,
+          "--cwd",
+          detected.cwd,
+          "--json",
+        ],
+        {
+          timeout: 25_000,
+          maxBuffer: 2 * 1024 * 1024,
+          env: { ...process.env, PATH: mergedPath },
+        },
+      );
+      importedAgentId = parseImportedAgentId(stdout);
+    }
     if (!importedAgentId) {
       const activeAfter = await paseo.agents.list({ scope: "active" }).catch(() => ({ entries: [] }));
       const newlyAdded =
