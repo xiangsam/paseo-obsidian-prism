@@ -47,6 +47,33 @@ export function createTuiHandoffController(
     const cleanups: Array<() => void> = [];
     const controllers = new Map<string, WorkspaceButtonController>();
     const busyWorkspaces = new Set<string>();
+    const pendingForceConfirm = new Map<
+      string,
+      { reason: "agent-running" | "terminal-busy"; timer: ReturnType<typeof setTimeout> }
+    >();
+
+    function armForceConfirm(
+      workspaceId: string,
+      confirmKey: string,
+      reason: "agent-running" | "terminal-busy",
+    ) {
+      const existing = pendingForceConfirm.get(confirmKey);
+      if (existing) clearTimeout(existing.timer);
+      const timer = setTimeout(() => {
+        pendingForceConfirm.delete(confirmKey);
+        controllers.get(workspaceId)?.refreshButton();
+      }, 6_000);
+      pendingForceConfirm.set(confirmKey, { reason, timer });
+      controllers.get(workspaceId)?.refreshButton();
+    }
+
+    function consumeForceConfirm(confirmKey: string): boolean {
+      const existing = pendingForceConfirm.get(confirmKey);
+      if (!existing) return false;
+      clearTimeout(existing.timer);
+      pendingForceConfirm.delete(confirmKey);
+      return true;
+    }
 
     function getFocusedTab(workspaceId: string): PluginLayoutTab | null {
       try {
@@ -78,6 +105,8 @@ export function createTuiHandoffController(
       target?: TuiTarget,
     ) {
       if (busyWorkspaces.has(workspaceId)) return;
+      const confirmKey = `agent:${workspaceId}:${agentId}`;
+      const force = consumeForceConfirm(confirmKey);
       busyWorkspaces.add(workspaceId);
       controllers.get(workspaceId)?.refreshButton();
 
@@ -86,8 +115,14 @@ export function createTuiHandoffController(
           workspaceId,
           agentId,
           target,
+          ...(force ? { force: true } : {}),
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (res.conflict) {
+            armForceConfirm(workspaceId, confirmKey, res.conflictReason ?? "agent-running");
+          }
+          return;
+        }
 
         if (res.target === "paseo" && res.terminalId) {
           setTerminalHandoff(res.terminalId, agentId);
@@ -118,6 +153,8 @@ export function createTuiHandoffController(
       agentId?: string,
     ) {
       if (busyWorkspaces.has(workspaceId)) return;
+      const confirmKey = `term:${workspaceId}:${terminalId}`;
+      const force = consumeForceConfirm(confirmKey);
       busyWorkspaces.add(workspaceId);
       controllers.get(workspaceId)?.refreshButton();
 
@@ -126,9 +163,12 @@ export function createTuiHandoffController(
           workspaceId,
           terminalId,
           ...(agentId ? { agentId } : {}),
+          ...(force ? { force: true } : {}),
         });
         if (!res.ok) {
-          // Leave terminal untouched when no CLI session was detected in a plain shell.
+          if (res.conflict) {
+            armForceConfirm(workspaceId, confirmKey, res.conflictReason ?? "terminal-busy");
+          }
           return;
         }
         clearTerminalHandoff(terminalId);
@@ -162,10 +202,15 @@ export function createTuiHandoffController(
       ) {
         const terminalId = focused.params.terminalId;
         const mappedAgentId = getAgentForTerminal(terminalId);
+        const confirmPending = pendingForceConfirm.has(`term:${workspaceId}:${terminalId}`);
         return {
-          title: msg("tui_toggleToChatTitle"),
-          label: msg("tui_toggleToChat"),
-          icon: "MessageSquare" as const,
+          title: confirmPending
+            ? msg("tui_conflictTermBusyTitle")
+            : msg("tui_toggleToChatTitle"),
+          label: confirmPending
+            ? msg("tui_confirmForceToChat")
+            : msg("tui_toggleToChat"),
+          icon: confirmPending ? ("AlertTriangle" as const) : ("MessageSquare" as const),
           disabled: busy,
           behavior: {
             kind: "action" as const,
@@ -177,10 +222,15 @@ export function createTuiHandoffController(
 
       if (focused?.panelId === "paseo/agent" && typeof focused.params.agentId === "string") {
         const agentId = focused.params.agentId;
+        const confirmPending = pendingForceConfirm.has(`agent:${workspaceId}:${agentId}`);
         return {
-          title: msg("tui_toggleToTuiTitle"),
-          label: msg("tui_toggleToTui"),
-          icon: "Terminal" as const,
+          title: confirmPending
+            ? msg("tui_conflictAgentRunningTitle")
+            : msg("tui_toggleToTuiTitle"),
+          label: confirmPending
+            ? msg("tui_confirmForceToTui")
+            : msg("tui_toggleToTui"),
+          icon: confirmPending ? ("AlertTriangle" as const) : ("Terminal" as const),
           disabled: busy,
           behavior: {
             kind: "action" as const,
@@ -404,6 +454,10 @@ export function createTuiHandoffController(
 
     return () => {
       localDisposed = true;
+      for (const pending of pendingForceConfirm.values()) {
+        clearTimeout(pending.timer);
+      }
+      pendingForceConfirm.clear();
       for (const ctrl of controllers.values()) {
         ctrl.unsubscribeLayout();
         ctrl.button.remove();

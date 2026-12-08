@@ -41,12 +41,16 @@ export const inspectWorkspaceAgentsRpc = defineRpc({
   }),
 });
 
+export const TuiConflictReasonSchema = z.enum(["agent-running", "terminal-busy"]);
+export type TuiConflictReason = z.infer<typeof TuiConflictReasonSchema>;
+
 export const handoffToTuiRpc = defineRpc({
   name: "obsidian-prism.tui-handoff",
   input: z.object({
     workspaceId: z.string().min(1),
     agentId: z.string().min(1),
     target: TuiTargetSchema.optional(),
+    force: z.boolean().optional(),
   }),
   output: z.object({
     ok: z.boolean(),
@@ -54,6 +58,8 @@ export const handoffToTuiRpc = defineRpc({
     terminalId: z.string().optional(),
     commandLine: z.string().optional(),
     message: z.string().optional(),
+    conflict: z.boolean().optional(),
+    conflictReason: TuiConflictReasonSchema.optional(),
     error: z.string().optional(),
   }),
 });
@@ -75,12 +81,15 @@ export const returnToChatRpc = defineRpc({
     terminalId: z.string().min(1),
     agentId: z.string().optional(),
     workspaceId: z.string().optional(),
+    force: z.boolean().optional(),
   }),
   output: z.object({
     ok: z.boolean(),
     agentId: z.string().optional(),
     provider: z.string().optional(),
     imported: z.boolean().optional(),
+    conflict: z.boolean().optional(),
+    conflictReason: TuiConflictReasonSchema.optional(),
     error: z.string().optional(),
   }),
 });
