@@ -67,6 +67,7 @@ export function RemoteBotHandoffPill({
   const { t } = useTranslation(messages);
   const toast = useToast();
   const [bridge, setBridge] = useState<PersonalBotHandoffBridge | null>(() => readBridge());
+  const [botHostId, setBotHostId] = useState<string>(() => readBridge()?.botHostId ?? "");
   const [managed, setManaged] = useState(false);
   const [botName, setBotName] = useState("Vesper");
   const [busy, setBusy] = useState(false);
@@ -75,7 +76,11 @@ export function RemoteBotHandoffPill({
   const lastUserMessageAtRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const syncBridge = () => setBridge(readBridge());
+    const syncBridge = () => {
+      const next = readBridge();
+      setBridge(next);
+      setBotHostId(next?.botHostId ?? "");
+    };
     syncBridge();
     const g = globalThis as {
       addEventListener?: (type: string, fn: () => void) => void;
@@ -89,17 +94,20 @@ export function RemoteBotHandoffPill({
     };
   }, []);
 
-  const isRemoteForBot = Boolean(bridge && bridge.botHostId && host.id !== bridge.botHostId);
-
+  // Subscribe unconditionally whenever the bridge exists so late-resolving botHostId
+  // after a paseo-personal-bot reload immediately flips the pill visible instead of deadlocking.
   useEffect(() => {
-    if (!bridge || !isRemoteForBot) return;
+    if (!bridge) return;
     const sync = () => {
+      if (bridge.botHostId) setBotHostId(bridge.botHostId);
       setManaged(bridge.isManaged(host.id, agentId));
       if (bridge.botName) setBotName(bridge.botName);
     };
     sync();
     return bridge.subscribe(sync);
-  }, [agentId, bridge, host.id, isRemoteForBot]);
+  }, [agentId, bridge, host.id]);
+
+  const isRemoteForBot = Boolean(bridge && botHostId && host.id !== botHostId);
 
   // Real-time remote timeline + agent subscription: instantly detect when the user sends
   // a direct message in this remote tab and reconcile ownership with Vesper with ~0ms lag.
