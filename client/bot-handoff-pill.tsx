@@ -4,13 +4,21 @@ import {
   useTranslation,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, useToast } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { messages } from "./translations";
 
 interface PersonalBotHandoffBridge {
   readonly botHostId: string;
+  readonly botName?: string;
   isManaged(hostId: string, agentId: string): boolean;
   subscribe(listener: () => void): () => void;
+  refresh(): Promise<void>;
+  syncOwnership?(input: {
+    hostId: string;
+    agentId: string;
+    status?: string;
+    latestUserMessage?: string;
+  }): Promise<boolean>;
   handOff(input: {
     hostId: string;
     hostLabel?: string;
@@ -47,10 +55,9 @@ function readBridge(): PersonalBotHandoffBridge | null {
 }
 
 /**
- * Mirrors Personal Bot's "Hand off to Bot / Bot-managed" composer pill onto remote hosts
+ * Mirrors Vesper's "Hand off to Vesper / Vesper-managed" composer pill onto remote hosts
  * (where paseo-personal-bot is intentionally NOT installed so there is only one Commander).
- * Renders null whenever Personal Bot is not active on this client or on the Bot's own host
- * (avoiding duplicate pills).
+ * Subscribes live to the remote agent so direct user messages flip the pill in ~100ms.
  */
 export function RemoteBotHandoffPill({
   host,
@@ -61,8 +68,11 @@ export function RemoteBotHandoffPill({
   const toast = useToast();
   const [bridge, setBridge] = useState<PersonalBotHandoffBridge | null>(() => readBridge());
   const [managed, setManaged] = useState(false);
+  const [botName, setBotName] = useState("Vesper");
   const [busy, setBusy] = useState(false);
   const [meta, setMeta] = useState<{ title?: string; provider?: string }>({});
+  const lastUpdatedAtRef = useRef<string | null>(null);
+  const lastUserMessageAtRef = useRef<string | null>(null);
 
   useEffect(() => {
     const syncBridge = () => setBridge(readBridge());
@@ -83,21 +93,50 @@ export function RemoteBotHandoffPill({
 
   useEffect(() => {
     if (!bridge || !isRemoteForBot) return;
-    const sync = () => setManaged(bridge.isManaged(host.id, agentId));
+    const sync = () => {
+      setManaged(bridge.isManaged(host.id, agentId));
+      if (bridge.botName) setBotName(bridge.botName);
+    };
     sync();
     return bridge.subscribe(sync);
   }, [agentId, bridge, host.id, isRemoteForBot]);
 
+  // Real-time remote timeline + agent subscription: instantly detect when the user sends
+  // a direct message in this remote tab and reconcile ownership with Vesper with ~0ms lag.
   useEffect(() => {
-    if (!isRemoteForBot) return;
+    if (!isRemoteForBot || !bridge) return;
     let cancelled = false;
+    let unsubAgent: (() => void) | null = null;
+    let unsubTimeline: (() => void) | null = null;
     try {
       const api = getPaseoClient(host.id);
-      void api.agents
-        .ref(agentId)
+      const handle = api.agents.ref(agentId);
+      const inspectLatestUser = async (): Promise<string | undefined> => {
+        try {
+          const tail = await handle.timeline.refetch({ direction: "tail", limit: 4 });
+          const lastUser = [...(tail?.entries ?? [])]
+            .reverse()
+            .find(
+              (e) =>
+                e.item.type === "user_message" &&
+                "text" in e.item &&
+                typeof e.item.text === "string" &&
+                e.item.text.trim(),
+            );
+          return lastUser && "text" in lastUser.item && typeof lastUser.item.text === "string"
+            ? lastUser.item.text.trim()
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+
+      void handle
         .refresh()
         .then((res) => {
           if (cancelled || !res?.agent) return;
+          lastUpdatedAtRef.current = res.agent.updatedAt ?? null;
+          lastUserMessageAtRef.current = res.agent.lastUserMessageAt ?? null;
           setMeta({
             title: res.agent.title ?? undefined,
             provider: res.agent.model
@@ -106,13 +145,81 @@ export function RemoteBotHandoffPill({
           });
         })
         .catch(() => undefined);
+
+      unsubTimeline = handle.timeline.subscribe((ev) => {
+        if (cancelled) return;
+        const inner = ev.event;
+        if (
+          inner.type === "timeline" &&
+          inner.item.type === "user_message" &&
+          "text" in inner.item &&
+          typeof inner.item.text === "string"
+        ) {
+          if (bridge.isManaged(host.id, agentId) && bridge.syncOwnership) {
+            void bridge.syncOwnership({
+              hostId: host.id,
+              agentId,
+              status: "running",
+              latestUserMessage: inner.item.text.trim(),
+            });
+          }
+        }
+      });
+
+      unsubAgent = api.agents.subscribe((update) => {
+        if (cancelled) return;
+        if (update.kind !== "upsert" || update.agent?.id !== agentId) return;
+        const a = update.agent;
+        setMeta((prev) => ({
+          title: a.title ?? prev.title,
+          provider: a.model ? `${a.provider}/${a.model}` : a.provider ?? prev.provider,
+        }));
+
+        const prevUpdatedAt = lastUpdatedAtRef.current;
+        const nextUpdatedAt = a.updatedAt ?? null;
+        lastUpdatedAtRef.current = nextUpdatedAt;
+
+        const prevUserAt = lastUserMessageAtRef.current;
+        const nextUserAt = a.lastUserMessageAt ?? null;
+        lastUserMessageAtRef.current = nextUserAt;
+
+        const isRunningNow = a.status === "running" || a.status === "initializing";
+        const userMessageAdvanced = Boolean(nextUserAt && nextUserAt !== prevUserAt);
+        if (
+          (isRunningNow || userMessageAdvanced) &&
+          bridge.isManaged(host.id, agentId) &&
+          bridge.syncOwnership
+        ) {
+          void inspectLatestUser().then((latestUserMessage) => {
+            if (cancelled) return;
+            void bridge.syncOwnership?.({
+              hostId: host.id,
+              agentId,
+              status: isRunningNow ? a.status : "running",
+              latestUserMessage,
+            });
+          });
+        } else if (nextUpdatedAt && nextUpdatedAt !== prevUpdatedAt) {
+          void bridge.refresh();
+        }
+      });
     } catch {
       // Best-effort
     }
     return () => {
       cancelled = true;
+      try {
+        unsubTimeline?.();
+      } catch {
+        // ignore
+      }
+      try {
+        unsubAgent?.();
+      } catch {
+        // ignore
+      }
     };
-  }, [agentId, host.id, isRemoteForBot]);
+  }, [agentId, bridge, host.id, isRemoteForBot]);
 
   const handlePress = useCallback(async () => {
     if (!bridge || !isRemoteForBot || busy) return;
@@ -138,9 +245,10 @@ export function RemoteBotHandoffPill({
         if (res.ok) {
           setManaged(true);
           toast.show(
-            res.mode === "watching_live"
+            (res.mode === "watching_live"
               ? t("botHandoff_watchingToast")
-              : t("botHandoff_syncedToast"),
+              : t("botHandoff_syncedToast")
+            ).replace("Vesper", botName),
           );
         } else {
           toast.show(res.error || t("botHandoff_failedToast"));
@@ -149,21 +257,18 @@ export function RemoteBotHandoffPill({
     } finally {
       setBusy(false);
     }
-  }, [agentId, bridge, busy, host.id, host.label, isRemoteForBot, managed, meta.provider, meta.title, t, toast, workspaceId]);
+  }, [agentId, botName, bridge, busy, host.id, host.label, isRemoteForBot, managed, meta.provider, meta.title, t, toast, workspaceId]);
 
   if (!isRemoteForBot) return null;
+
+  const unmanagedLabel = t("botHandoff_unmanaged").replace("Vesper", botName);
+  const managedLabel = t("botHandoff_managed").replace("Vesper", botName);
 
   return (
     <ComposerPill
       icon={managed ? "Check" : BUTTERFLY_ICON}
-      label={
-        busy
-          ? t("botHandoff_busy")
-          : managed
-            ? t("botHandoff_managed")
-            : t("botHandoff_unmanaged")
-      }
-      title={managed ? t("botHandoff_managed") : t("botHandoff_unmanaged")}
+      label={busy ? t("botHandoff_busy") : managed ? managedLabel : unmanagedLabel}
+      title={managed ? managedLabel : unmanagedLabel}
       disabled={busy}
       onPress={handlePress}
     />
