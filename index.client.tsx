@@ -1,6 +1,7 @@
 import { settingsRpc } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AlmaSidebarView } from "./client/alma-sidebar-view";
+import { RemoteBotHandoffPill } from "./client/bot-handoff-pill";
 import { ObsidianPrismSettingsScreen } from "./client/settings-screen";
 import {
   PRISM_THINKING_KIND,
@@ -122,6 +123,16 @@ export default function contribute(client: PluginClientContext) {
       Component: AlmaSidebarView,
     }),
   );
+
+  if (typeof client.addComposerPillItem === "function") {
+    removers.push(
+      client.addComposerPillItem({
+        id: "remote-personal-bot-handoff",
+        title: messages.message("botHandoff_title"),
+        Component: RemoteBotHandoffPill,
+      }),
+    );
+  }
 
   removers.push(
     client.addSettingsScreen({

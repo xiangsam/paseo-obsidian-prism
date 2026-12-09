@@ -24,7 +24,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.19.1",
+    "@getpaseo/plugin": "^0.20.2",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^26.6.11",
     "@types/react": "~19.2.0",
