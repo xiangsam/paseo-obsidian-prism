@@ -266,13 +266,6 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
     : preset.id === "obsidian-alabaster"
       ? "rgba(194, 89, 52, 0.28)"
       : "rgba(37, 99, 235, 0.26)";
-  const codeWellRail = isDark
-    ? preset.id === "obsidian-warm"
-      ? "rgba(217, 119, 87, 0.64)"
-      : "rgba(102, 157, 246, 0.62)"
-    : preset.id === "obsidian-alabaster"
-      ? "rgba(194, 89, 52, 0.58)"
-      : "rgba(37, 99, 235, 0.56)";
   const codeWellShadow = isDark
     ? preset.id === "obsidian-warm"
       ? "inset 0 2px 12px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 236, 218, 0.05)"
@@ -325,7 +318,6 @@ html[data-obsidian-prism="${preset.id}"] {
   --op-code-wash: ${codeWellWash};
   --op-code-border: ${codeWellBorder};
   --op-code-border-hover: ${codeWellBorderHover};
-  --op-code-rail: ${codeWellRail};
   --op-code-shadow: ${codeWellShadow};
   --op-bar-grad: ${barGradient};
   --op-bar-glow: ${barGlow};
@@ -612,14 +604,22 @@ html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"]
   background-color: var(--op-code-bg) !important;
   background-image: var(--op-code-wash) !important;
   border: 1px solid var(--op-code-border) !important;
-  border-left: 2.5px solid var(--op-code-rail) !important;
   border-radius: 10px !important;
   box-shadow: var(--op-code-shadow) !important;
+  margin-top: 10px !important;
+  margin-bottom: 12px !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] .enrm-text > [data-paseo-markdown-tag="pre"]:first-child {
+  margin-top: 0 !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] .enrm-text > [data-paseo-markdown-tag="pre"]:last-child {
+  margin-bottom: 0 !important;
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"]:hover {
   border-color: var(--op-code-border-hover) !important;
-  border-left-color: var(--op-accent) !important;
 }
 
 /* Fix Chromium/WebKit CJK line-break stall between consecutive inline <code> spans (enrm sets unicode-bidi: embed) */
