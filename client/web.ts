@@ -217,6 +217,69 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const stageGlowB = isDark
     ? `color-mix(in srgb, ${prismSpectrum[2]} 8%, transparent)`
     : `color-mix(in srgb, ${prismSpectrum[2]} 7%, transparent)`;
+  const inlineCodeBg = isDark
+    ? preset.id === "obsidian-warm"
+      ? "rgba(217, 119, 87, 0.13)"
+      : "rgba(102, 157, 246, 0.115)"
+    : preset.id === "obsidian-alabaster"
+      ? "rgba(194, 89, 52, 0.085)"
+      : "rgba(37, 99, 235, 0.08)";
+  const inlineCodeFg = isDark
+    ? preset.id === "obsidian-warm"
+      ? "#F3B594"
+      : "#9EC5FF"
+    : preset.id === "obsidian-alabaster"
+      ? "#A33D1B"
+      : "#1D4ED8";
+  const inlineCodeBorder = isDark
+    ? preset.id === "obsidian-warm"
+      ? "rgba(217, 119, 87, 0.26)"
+      : "rgba(102, 157, 246, 0.24)"
+    : preset.id === "obsidian-alabaster"
+      ? "rgba(194, 89, 52, 0.22)"
+      : "rgba(37, 99, 235, 0.20)";
+  const codeWellBg = isDark
+    ? preset.id === "obsidian-warm"
+      ? "#0C0B0A"
+      : "#07080C"
+    : preset.id === "obsidian-alabaster"
+      ? "#EFEAE0"
+      : "#EDF2FA";
+  const codeWellWash = isDark
+    ? preset.id === "obsidian-warm"
+      ? "linear-gradient(135deg, rgba(217, 119, 87, 0.07) 0%, rgba(246, 189, 96, 0.03) 34%, transparent 70%)"
+      : "linear-gradient(135deg, rgba(66, 133, 244, 0.065) 0%, rgba(155, 114, 203, 0.03) 34%, transparent 70%)"
+    : preset.id === "obsidian-alabaster"
+      ? "linear-gradient(135deg, rgba(194, 89, 52, 0.05) 0%, rgba(217, 119, 6, 0.025) 38%, transparent 72%)"
+      : "linear-gradient(135deg, rgba(37, 99, 235, 0.045) 0%, rgba(124, 58, 237, 0.02) 38%, transparent 72%)";
+  const codeWellBorder = isDark
+    ? preset.id === "obsidian-warm"
+      ? "rgba(240, 196, 166, 0.13)"
+      : "rgba(148, 174, 230, 0.12)"
+    : preset.id === "obsidian-alabaster"
+      ? "rgba(194, 89, 52, 0.15)"
+      : "rgba(37, 99, 235, 0.14)";
+  const codeWellBorderHover = isDark
+    ? preset.id === "obsidian-warm"
+      ? "rgba(240, 196, 166, 0.24)"
+      : "rgba(148, 174, 230, 0.22)"
+    : preset.id === "obsidian-alabaster"
+      ? "rgba(194, 89, 52, 0.28)"
+      : "rgba(37, 99, 235, 0.26)";
+  const codeWellRail = isDark
+    ? preset.id === "obsidian-warm"
+      ? "rgba(217, 119, 87, 0.64)"
+      : "rgba(102, 157, 246, 0.62)"
+    : preset.id === "obsidian-alabaster"
+      ? "rgba(194, 89, 52, 0.58)"
+      : "rgba(37, 99, 235, 0.56)";
+  const codeWellShadow = isDark
+    ? preset.id === "obsidian-warm"
+      ? "inset 0 2px 12px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 236, 218, 0.05)"
+      : "inset 0 2px 12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(148, 174, 230, 0.06)"
+    : preset.id === "obsidian-alabaster"
+      ? "inset 0 1px 5px rgba(28, 24, 20, 0.06)"
+      : "inset 0 1px 5px rgba(15, 23, 42, 0.06)";
 
   return `
 html[data-obsidian-prism="${preset.id}"] {
@@ -255,6 +318,15 @@ html[data-obsidian-prism="${preset.id}"] {
   --op-hero-title-grad: ${heroTitleGrad};
   --op-stage-glow-a: ${stageGlowA};
   --op-stage-glow-b: ${stageGlowB};
+  --op-inline-code-bg: ${inlineCodeBg};
+  --op-inline-code-fg: ${inlineCodeFg};
+  --op-inline-code-border: ${inlineCodeBorder};
+  --op-code-bg: ${codeWellBg};
+  --op-code-wash: ${codeWellWash};
+  --op-code-border: ${codeWellBorder};
+  --op-code-border-hover: ${codeWellBorderHover};
+  --op-code-rail: ${codeWellRail};
+  --op-code-shadow: ${codeWellShadow};
   --op-bar-grad: ${barGradient};
   --op-bar-glow: ${barGlow};
   --op-shadow: ${shadow};
@@ -537,14 +609,17 @@ html[data-obsidian-prism][data-op-composer="on"] [data-testid="user-message"] > 
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"] {
-  border: 1px solid var(--op-chip-border) !important;
-  box-shadow:
-    inset 0 1px 0 var(--op-specular),
-    0 6px 20px -10px var(--op-pill-shadow);
+  background-color: var(--op-code-bg) !important;
+  background-image: var(--op-code-wash) !important;
+  border: 1px solid var(--op-code-border) !important;
+  border-left: 2.5px solid var(--op-code-rail) !important;
+  border-radius: 10px !important;
+  box-shadow: var(--op-code-shadow) !important;
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"]:hover {
-  border-color: var(--op-border-hover) !important;
+  border-color: var(--op-code-border-hover) !important;
+  border-left-color: var(--op-accent) !important;
 }
 
 /* Fix Chromium/WebKit CJK line-break stall between consecutive inline <code> spans (enrm sets unicode-bidi: embed) */
@@ -568,15 +643,22 @@ html[data-obsidian-prism] [data-paseo-markdown-tag="pre"] code {
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] code {
-  border: 1px solid var(--op-chip-border);
-  border-radius: 5px;
-  box-shadow: inset 0 1px 0 var(--op-specular);
+  background-color: var(--op-inline-code-bg) !important;
+  color: var(--op-inline-code-fg) !important;
+  border: 1px solid var(--op-inline-code-border) !important;
+  border-radius: 6px !important;
+  padding: 0.06em 0.38em !important;
+  box-shadow: none !important;
 }
 
-html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"] code {
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
+html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"] code,
+html[data-obsidian-prism][data-op-composer="on"] pre code {
+  background-color: transparent !important;
+  color: inherit !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-testid="assistant-message"] blockquote {
