@@ -1,5 +1,6 @@
 import { settingsRpc } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { AlmaSidebarView } from "./client/alma-sidebar-view";
 import { ObsidianPrismSettingsScreen } from "./client/settings-screen";
 import {
   PRISM_THINKING_KIND,
@@ -110,6 +111,15 @@ export default function contribute(client: PluginClientContext) {
       version: 1,
       schema: prismThinkingSchema,
       Component: PrismThinking,
+    }),
+  );
+
+  removers.push(
+    client.addSidebarView({
+      id: "alma-compact",
+      title: messages.message("sidebarViewTitle"),
+      description: messages.message("sidebarViewDescription"),
+      Component: AlmaSidebarView,
     }),
   );
 

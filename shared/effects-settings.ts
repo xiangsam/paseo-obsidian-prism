@@ -23,6 +23,7 @@ export const ObsidianPrismEffectsSchema = z.object({
   glassBlur: z.boolean().default(true),
   prismFocus: z.boolean().default(true),
   sidebarPolish: z.boolean().default(true),
+  compactSidebar: z.boolean().default(true),
   sidebarHarnessIcons: z.boolean().default(true),
   composerPolish: z.boolean().default(true),
   smoothTransitions: z.boolean().default(true),
@@ -42,7 +43,7 @@ export const DEFAULT_EFFECTS_SETTINGS: ObsidianPrismEffectsSettings =
 export const obsidianPrismEffectsSettings = defineSettings({
   id: "effects",
   scope: "host",
-  version: 4,
+  version: 5,
   schema: ObsidianPrismEffectsSchema,
   migrate(values) {
     if (!values || typeof values !== "object") return DEFAULT_EFFECTS_SETTINGS;

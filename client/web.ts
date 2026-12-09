@@ -541,6 +541,36 @@ html[data-obsidian-prism][data-op-glass="on"] [data-testid="scroll-to-bottom-but
   transform: scale(0.93);
 }
 
+/* 3.45. Compact single-line native sidebar density (Alma-inspired high-density rows) */
+html[data-obsidian-prism][data-op-compact-sidebar="on"] [data-testid="sidebar-nav-scroll"] [role="button"] {
+  min-height: 28px !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+
+html[data-obsidian-prism][data-op-compact-sidebar="on"] [data-testid^="sidebar-workspace-row-"] {
+  min-height: 29px !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+  margin-bottom: 1px !important;
+}
+
+html[data-obsidian-prism][data-op-compact-sidebar="on"] [data-testid^="sidebar-workspace-row-"] > div > div {
+  align-items: center !important;
+}
+
+html[data-obsidian-prism][data-op-compact-sidebar="on"] [data-testid^="sidebar-workspace-row-"] > div > div > div:nth-child(2) > div:nth-child(1) {
+  align-items: center !important;
+}
+
+html[data-obsidian-prism][data-op-compact-sidebar="on"] [data-testid^="sidebar-workspace-row-"] > div > div > div:nth-child(2) > div:nth-child(2) {
+  display: none !important;
+}
+
+html[data-obsidian-prism][data-op-compact-sidebar="on"] [data-testid^="sidebar-status-group-rows-"] {
+  padding-bottom: 4px !important;
+}
+
 /* 3.5. Workspace top tabs & left turn navigation rail */
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="workspace-tabs-row"] [data-testid^="workspace-tab-"] {
   position: relative;
@@ -2118,6 +2148,7 @@ function clearRootAttributes(root: MinimalElement): void {
   delete root.dataset.opGlass;
   delete root.dataset.opFocus;
   delete root.dataset.opSidebar;
+  delete root.dataset.opCompactSidebar;
   delete root.dataset.opHarnessIcons;
   delete root.dataset.opComposer;
   delete root.dataset.opMotion;
@@ -2171,6 +2202,7 @@ function syncDocumentAttributes(ctrl: WebEffectsController): void {
   root.dataset.opGlass = ctrl.settings.glassBlur ? "on" : "off";
   root.dataset.opFocus = ctrl.settings.prismFocus ? "on" : "off";
   root.dataset.opSidebar = ctrl.settings.sidebarPolish ? "on" : "off";
+  root.dataset.opCompactSidebar = ctrl.settings.compactSidebar ? "on" : "off";
   root.dataset.opHarnessIcons = ctrl.settings.sidebarHarnessIcons ? "on" : "off";
   root.dataset.opComposer = ctrl.settings.composerPolish ? "on" : "off";
   root.dataset.opMotion = ctrl.settings.smoothTransitions ? "on" : "off";

@@ -265,6 +265,15 @@ export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProp
                 }}
               />
               <SettingsSwitch
+                label={t("compactSidebarLabel")}
+                hint={t("compactSidebarHint")}
+                value={settings.values.compactSidebar}
+                disabled={settings.saving || !settings.values.effectsEnabled}
+                onValueChange={(compactSidebar) => {
+                  void commit({ compactSidebar });
+                }}
+              />
+              <SettingsSwitch
                 label={t("sidebarHarnessIconsLabel")}
                 hint={t("sidebarHarnessIconsHint")}
                 value={settings.values.sidebarHarnessIcons}
