@@ -323,11 +323,13 @@ const LiveRadarDot = memo(function LiveRadarDot({
 const AgentLeadingIcon = memo(function AgentLeadingIcon({
   agentRef,
   dark,
+  vivid,
   fallbackColor,
   size,
 }: {
   agentRef: AgentRef;
   dark: boolean;
+  vivid: boolean;
   fallbackColor: string;
   size: number;
 }) {
@@ -336,13 +338,13 @@ const AgentLeadingIcon = memo(function AgentLeadingIcon({
     return <Icon name="Terminal" size={size - 1} color={fallbackColor} />;
   }
   const providerKey = agent.provider.split("/")[0] || agent.provider;
-  const tinted = harnessIconColor(providerKey, dark, fallbackColor);
+  const iconColor = vivid ? harnessIconColor(providerKey, dark, fallbackColor) : fallbackColor;
   return (
     <ProviderIcon
       provider={providerKey}
       hostId={agent.hostId}
       size={size}
-      color={tinted}
+      color={iconColor}
     />
   );
 });
@@ -389,10 +391,10 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
         flexGrow: 1,
         maxWidth: "50%",
         minWidth: 0,
-        borderRadius: 10,
+        borderRadius: 8,
         borderWidth: 1,
         borderColor: selected
-          ? withAlpha(theme.colors.accent, 0.52)
+          ? withAlpha(theme.colors.accent, 0.5)
           : hovered
             ? withAlpha(theme.colors.foreground, 0.14)
             : theme.colors.border,
@@ -401,9 +403,9 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
           : pressed || hovered
             ? withAlpha(theme.colors.surface2, 0.72)
             : theme.colors.surface1,
-        paddingHorizontal: 8,
-        paddingVertical: 7,
-        gap: 5,
+        paddingHorizontal: 7.5,
+        paddingVertical: 5,
+        gap: 2.5,
       })}
     >
       <View
@@ -411,28 +413,16 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
           position: "relative",
           flexDirection: "row",
           alignItems: "center",
-          gap: 6,
-          height: 20,
+          gap: 5,
+          height: 16,
           minWidth: 0,
         }}
       >
-        <View
-          style={{
-            width: 19,
-            height: 19,
-            borderRadius: 5.5,
-            backgroundColor: withAlpha(selected ? theme.colors.accent : emblemTint, dark ? 0.16 : 0.12),
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}
-        >
-          <Icon
-            name={iconName}
-            size={11}
-            color={selected ? theme.colors.accent : emblemTint}
-          />
-        </View>
+        <Icon
+          name={iconName}
+          size={11.5}
+          color={selected ? theme.colors.accent : emblemTint}
+        />
         <Text
           numberOfLines={1}
           ellipsizeMode="tail"
@@ -442,7 +432,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
             color: theme.colors.foreground,
             fontSize: 11.5,
             fontWeight: "600",
-            paddingRight: (selected || hovered) && sampleWs ? 20 : 0,
+            paddingRight: (selected || hovered) && sampleWs ? 18 : 0,
           }}
         >
           {displayName}
@@ -458,10 +448,10 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
             style={({ pressed }) => ({
               position: "absolute",
               right: 0,
-              top: 1.5,
-              width: 17,
-              height: 17,
-              borderRadius: 5,
+              top: 0.5,
+              width: 15,
+              height: 15,
+              borderRadius: 4,
               alignItems: "center",
               justifyContent: "center",
               backgroundColor: pressed
@@ -469,7 +459,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
                 : withAlpha(theme.colors.foreground, 0.1),
             })}
           >
-            <Icon name="Plus" size={10.5} color={theme.colors.foreground} />
+            <Icon name="Plus" size={10} color={theme.colors.foreground} />
           </Pressable>
         ) : null}
       </View>
@@ -480,7 +470,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
           alignItems: "center",
           justifyContent: "space-between",
           gap: 4,
-          height: 17,
+          height: 15,
           minWidth: 0,
         }}
       >
@@ -691,14 +681,19 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
           <AgentLeadingIcon
             agentRef={primaryAgentRef}
             dark={dark}
+            vivid={isRunningRow || isNeedsRow || isActive}
             fallbackColor={theme.colors.foregroundMuted}
-            size={14.5}
+            size={14}
           />
         ) : (
           <Icon
             name={ws.projectKind === "git" ? "GitBranch" : "Folder"}
             size={13}
-            color={projectEmblemTint(ws.projectDisplayName || title, dark)}
+            color={
+              isRunningRow || isNeedsRow || isActive
+                ? projectEmblemTint(ws.projectDisplayName || title, dark)
+                : theme.colors.foregroundMuted
+            }
           />
         )}
       </View>
@@ -1075,11 +1070,11 @@ export function AlmaSidebarView({
               flexGrow: 1,
               maxWidth: "50%",
               minWidth: 0,
-              borderRadius: 10,
+              borderRadius: 8,
               borderWidth: 1,
               borderColor:
                 selectedProjectKey === null
-                  ? withAlpha(theme.colors.accent, 0.52)
+                  ? withAlpha(theme.colors.accent, 0.5)
                   : theme.colors.border,
               backgroundColor:
                 selectedProjectKey === null
@@ -1087,25 +1082,13 @@ export function AlmaSidebarView({
                   : pressed
                     ? withAlpha(theme.colors.surface2, 0.72)
                     : theme.colors.surface1,
-              paddingHorizontal: 8,
-              paddingVertical: 7,
-              gap: 5,
+              paddingHorizontal: 7.5,
+              paddingVertical: 5,
+              gap: 2.5,
             })}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 20 }}>
-              <View
-                style={{
-                  width: 19,
-                  height: 19,
-                  borderRadius: 5.5,
-                  backgroundColor: withAlpha(theme.colors.accent, dark ? 0.18 : 0.12),
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <Icon name="Layers" size={11} color={theme.colors.accent} />
-              </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 16 }}>
+              <Icon name="Layers" size={11.5} color={theme.colors.accent} />
               <Text
                 numberOfLines={1}
                 style={{
@@ -1123,7 +1106,7 @@ export function AlmaSidebarView({
                 alignItems: "center",
                 justifyContent: "space-between",
                 gap: 4,
-                height: 17,
+                height: 15,
               }}
             >
               <Text
