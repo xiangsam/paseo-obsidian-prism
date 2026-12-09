@@ -406,7 +406,16 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
         gap: 5,
       })}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
+      <View
+        style={{
+          position: "relative",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          height: 20,
+          minWidth: 0,
+        }}
+      >
         <View
           style={{
             width: 19,
@@ -433,6 +442,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
             color: theme.colors.foreground,
             fontSize: 11.5,
             fontWeight: "600",
+            paddingRight: (selected || hovered) && sampleWs ? 20 : 0,
           }}
         >
           {displayName}
@@ -446,6 +456,9 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
             hitSlop={4}
             accessibilityLabel={t("alma_newWorkspaceInProject")}
             style={({ pressed }) => ({
+              position: "absolute",
+              right: 0,
+              top: 1.5,
               width: 17,
               height: 17,
               borderRadius: 5,
@@ -453,7 +466,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
               justifyContent: "center",
               backgroundColor: pressed
                 ? withAlpha(theme.colors.accent, 0.24)
-                : withAlpha(theme.colors.foreground, 0.09),
+                : withAlpha(theme.colors.foreground, 0.1),
             })}
           >
             <Icon name="Plus" size={10.5} color={theme.colors.foreground} />
@@ -467,6 +480,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
           alignItems: "center",
           justifyContent: "space-between",
           gap: 4,
+          height: 17,
           minWidth: 0,
         }}
       >
@@ -1078,7 +1092,7 @@ export function AlmaSidebarView({
               gap: 5,
             })}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 20 }}>
               <View
                 style={{
                   width: 19,
@@ -1109,6 +1123,7 @@ export function AlmaSidebarView({
                 alignItems: "center",
                 justifyContent: "space-between",
                 gap: 4,
+                height: 17,
               }}
             >
               <Text
