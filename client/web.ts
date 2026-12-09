@@ -381,6 +381,46 @@ function buildWebEffectsCss(): string {
   50% { opacity: 0.92; }
 }
 
+@keyframes op-alma-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes op-alma-radar {
+  0% { transform: scale(0.95); opacity: 0.72; }
+  75% { transform: scale(2.45); opacity: 0; }
+  100% { transform: scale(2.45); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-testid="op-alma-spinner"] {
+    will-change: transform;
+    animation: op-alma-spin 0.92s linear infinite;
+  }
+
+  [data-testid="op-alma-radar-ring"] {
+    will-change: transform, opacity;
+    animation: op-alma-radar 1.85s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+}
+
+html[data-obsidian-prism] [data-testid="op-alma-active-bar"] {
+  background: var(--op-bar-grad, var(--op-accent)) !important;
+  box-shadow: var(--op-bar-glow, none) !important;
+}
+
+html[data-obsidian-prism] [data-testid="op-alma-card-selected"] {
+  background-image: linear-gradient(180deg, var(--op-sheen-top), transparent 72%) !important;
+  box-shadow:
+    inset 0 1px 0 var(--op-specular-strong),
+    0 4px 14px -8px var(--op-pill-shadow) !important;
+}
+
+html[data-obsidian-prism] [data-testid="op-alma-row-active"] {
+  background-image: linear-gradient(180deg, var(--op-sheen-top), transparent 74%) !important;
+  box-shadow: inset 0 1px 0 var(--op-specular) !important;
+}
+
 ${presetBlocks}
 
 html[data-obsidian-prism][data-op-ambient="subtle"] {

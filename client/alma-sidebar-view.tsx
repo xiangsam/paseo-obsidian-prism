@@ -14,7 +14,8 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Animated, Easing, Platform, Pressable, Text, View } from "react-native";
+import { normalizeHarnessProvider } from "./sidebar-harness-icons";
 import { messages } from "./translations";
 
 type TranslateFn = (key: keyof typeof messages.resources.en) => string;
@@ -25,6 +26,50 @@ type SectionKey = "needs_you" | "working" | "today" | "earlier";
 const DEFAULT_VISIBLE_PROJECTS = 5; // + "All" = 6 cards (3 tidy rows of 2)
 const DEFAULT_TODAY_LIMIT = 14;
 const DEFAULT_EARLIER_LIMIT = 10;
+
+const HARNESS_TINTS_DARK: Record<string, string> = {
+  claude: "#DE7356",
+  codex: "#D8DEE9",
+  pi: "#9B9EFF",
+  opencode: "#7CC4FA",
+  antigravity: "#B096FF",
+  kiro: "#A78BFA",
+  minimax: "#F472B6",
+  omp: "#2DD4BF",
+  gemini: "#60A5FA",
+  cursor: "#E2E8F0",
+};
+
+const HARNESS_TINTS_LIGHT: Record<string, string> = {
+  claude: "#C85A38",
+  codex: "#1F2937",
+  pi: "#4F46E5",
+  opencode: "#2563EB",
+  antigravity: "#6D28D9",
+  kiro: "#6D28D9",
+  minimax: "#DB2777",
+  omp: "#0F766E",
+  gemini: "#2563EB",
+  cursor: "#1E293B",
+};
+
+const PROJECT_BADGE_TINTS_DARK = [
+  "#7BA6FF",
+  "#A992FF",
+  "#5ED3C4",
+  "#F0A07C",
+  "#F28AB2",
+  "#7CC4FA",
+];
+
+const PROJECT_BADGE_TINTS_LIGHT = [
+  "#2563EB",
+  "#6D28D9",
+  "#0F766E",
+  "#C25934",
+  "#BE185D",
+  "#0369A1",
+];
 
 function parseHexRgb(color: string): [number, number, number] | null {
   const m = color.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
@@ -44,10 +89,36 @@ function parseHexRgb(color: string): [number, number, number] | null {
   ];
 }
 
+function isDarkSurface(color: string): boolean {
+  const rgb = parseHexRgb(color);
+  if (!rgb) return true;
+  return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 < 0.5;
+}
+
 function withAlpha(color: string, alpha: number): string {
   const rgb = parseHexRgb(color);
   if (!rgb) return color;
   return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+function hashString(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+function projectEmblemTint(name: string, dark: boolean): string {
+  const palette = dark ? PROJECT_BADGE_TINTS_DARK : PROJECT_BADGE_TINTS_LIGHT;
+  return palette[hashString(name.toLowerCase()) % palette.length]!;
+}
+
+function harnessIconColor(provider: string, dark: boolean, fallback: string): string {
+  const key = normalizeHarnessProvider(provider);
+  const table = dark ? HARNESS_TINTS_DARK : HARNESS_TINTS_LIGHT;
+  return table[key] ?? fallback;
 }
 
 function workspaceActivityMs(ws: PluginWorkspaceSnapshot): number {
@@ -105,12 +176,158 @@ function formatCompactTime(tsMs: number, nowMs: number): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
+/**
+ * Smooth GPU-composited rotating orbital ring for live running workspaces:
+ * - Web: pure CSS keyframes on compositor thread (0 JS timers)
+ * - iOS/Android: Animated.loop with useNativeDriver: true
+ */
+const LiveOrbitSpinner = memo(function LiveOrbitSpinner({
+  color,
+  size = 11.5,
+}: {
+  color: string;
+  size?: number;
+}) {
+  const spin = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const loop = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 920,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [spin]);
+
+  const ringStyle = {
+    width: size,
+    height: size,
+    borderRadius: size / 2,
+    borderWidth: 1.6,
+    borderColor: withAlpha(color, 0.22),
+    borderTopColor: color,
+    borderRightColor: withAlpha(color, 0.62),
+  };
+
+  if (Platform.OS === "web") {
+    return <View testID="op-alma-spinner" style={ringStyle} />;
+  }
+
+  const rotate = spin.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0deg", "360deg"],
+  });
+
+  return (
+    <Animated.View
+      style={[
+        ringStyle,
+        {
+          transform: [{ rotate }],
+        },
+      ]}
+    />
+  );
+});
+
+/**
+ * Breathing radar-pulse status orb for active section headers, project cards,
+ * and attention alerts (smooth GPU transform + opacity, zero harsh blinking).
+ */
+const LiveRadarDot = memo(function LiveRadarDot({
+  color,
+  size = 5.5,
+}: {
+  color: string;
+  size?: number;
+}) {
+  const pulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const loop = Animated.loop(
+      Animated.timing(pulse, {
+        toValue: 1,
+        duration: 1850,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+
+  const boxSize = size + 5;
+
+  return (
+    <View
+      style={{
+        width: boxSize,
+        height: boxSize,
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+      }}
+    >
+      {Platform.OS === "web" ? (
+        <View
+          testID="op-alma-radar-ring"
+          style={{
+            position: "absolute",
+            width: size,
+            height: size,
+            borderRadius: 999,
+            backgroundColor: withAlpha(color, 0.55),
+          }}
+        />
+      ) : (
+        <Animated.View
+          style={{
+            position: "absolute",
+            width: size,
+            height: size,
+            borderRadius: 999,
+            backgroundColor: withAlpha(color, 0.55),
+            transform: [
+              {
+                scale: pulse.interpolate({
+                  inputRange: [0, 0.8, 1],
+                  outputRange: [0.95, 2.35, 2.35],
+                }),
+              },
+            ],
+            opacity: pulse.interpolate({
+              inputRange: [0, 0.8, 1],
+              outputRange: [0.7, 0, 0],
+            }),
+          }}
+        />
+      )}
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: 999,
+          backgroundColor: color,
+        }}
+      />
+    </View>
+  );
+});
+
 const AgentLeadingIcon = memo(function AgentLeadingIcon({
   agentRef,
+  dark,
   fallbackColor,
   size,
 }: {
   agentRef: AgentRef;
+  dark: boolean;
   fallbackColor: string;
   size: number;
 }) {
@@ -119,12 +336,13 @@ const AgentLeadingIcon = memo(function AgentLeadingIcon({
     return <Icon name="Terminal" size={size - 1} color={fallbackColor} />;
   }
   const providerKey = agent.provider.split("/")[0] || agent.provider;
+  const tinted = harnessIconColor(providerKey, dark, fallbackColor);
   return (
     <ProviderIcon
       provider={providerKey}
       hostId={agent.hostId}
       size={size}
-      color={fallbackColor}
+      color={tinted}
     />
   );
 });
@@ -135,6 +353,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
   runningCount,
   needsCount,
   hostLabel,
+  dark,
   theme,
   t,
   onSelect,
@@ -145,6 +364,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
   runningCount: number;
   needsCount: number;
   hostLabel: string | null;
+  dark: boolean;
   theme: SidebarTheme;
   t: TranslateFn;
   onSelect: (projectKey: string) => void;
@@ -156,9 +376,11 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
 
   const displayName = group.title || sampleWs?.projectDisplayName || group.key;
   const iconName = sampleWs?.projectKind === "git" ? "GitBranch" : "Folder";
+  const emblemTint = projectEmblemTint(displayName, dark);
 
   return (
     <Pressable
+      testID={selected ? "op-alma-card-selected" : undefined}
       onPress={() => onSelect(group.key)}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
@@ -167,10 +389,10 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
         flexGrow: 1,
         maxWidth: "50%",
         minWidth: 0,
-        borderRadius: 9,
+        borderRadius: 10,
         borderWidth: 1,
         borderColor: selected
-          ? withAlpha(theme.colors.accent, 0.5)
+          ? withAlpha(theme.colors.accent, 0.52)
           : hovered
             ? withAlpha(theme.colors.foreground, 0.14)
             : theme.colors.border,
@@ -180,23 +402,35 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
             ? withAlpha(theme.colors.surface2, 0.72)
             : theme.colors.surface1,
         paddingHorizontal: 8,
-        paddingVertical: 6.5,
-        gap: 3,
+        paddingVertical: 7,
+        gap: 5,
       })}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
-        <Icon
-          name={iconName}
-          size={11.5}
-          color={selected ? theme.colors.accent : theme.colors.foregroundMuted}
-        />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
+        <View
+          style={{
+            width: 19,
+            height: 19,
+            borderRadius: 5.5,
+            backgroundColor: withAlpha(selected ? theme.colors.accent : emblemTint, dark ? 0.16 : 0.12),
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          <Icon
+            name={iconName}
+            size={11}
+            color={selected ? theme.colors.accent : emblemTint}
+          />
+        </View>
         <Text
           numberOfLines={1}
           ellipsizeMode="tail"
           style={{
             flex: 1,
             minWidth: 0,
-            color: selected ? theme.colors.foreground : theme.colors.foreground,
+            color: theme.colors.foreground,
             fontSize: 11.5,
             fontWeight: "600",
           }}
@@ -212,14 +446,14 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
             hitSlop={4}
             accessibilityLabel={t("alma_newWorkspaceInProject")}
             style={({ pressed }) => ({
-              width: 16,
-              height: 16,
-              borderRadius: 4,
+              width: 17,
+              height: 17,
+              borderRadius: 5,
               alignItems: "center",
               justifyContent: "center",
               backgroundColor: pressed
-                ? withAlpha(theme.colors.accent, 0.22)
-                : withAlpha(theme.colors.foreground, 0.08),
+                ? withAlpha(theme.colors.accent, 0.24)
+                : withAlpha(theme.colors.foreground, 0.09),
             })}
           >
             <Icon name="Plus" size={10.5} color={theme.colors.foreground} />
@@ -245,25 +479,31 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
             flexShrink: 1,
           }}
         >
-          {hostLabel ? `${group.items.length} · ${hostLabel}` : `${group.items.length} ${t("alma_wsUnit")}`}
+          {hostLabel
+            ? `${group.items.length} · ${hostLabel}`
+            : `${group.items.length} ${t("alma_wsUnit")}`}
         </Text>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
           {needsCount > 0 ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 2.5 }}>
-              <View
-                style={{
-                  width: 5.5,
-                  height: 5.5,
-                  borderRadius: 999,
-                  backgroundColor: theme.colors.statusWarning,
-                }}
-              />
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 2,
+                paddingHorizontal: 5,
+                paddingVertical: 1,
+                borderRadius: 999,
+                backgroundColor: withAlpha(theme.colors.statusWarning, dark ? 0.16 : 0.12),
+              }}
+            >
+              <LiveRadarDot color={theme.colors.statusWarning} size={4.5} />
               <Text
                 style={{
                   color: theme.colors.statusWarning,
                   fontSize: 10,
                   fontWeight: "600",
+                  fontVariant: ["tabular-nums"],
                 }}
               >
                 {needsCount}
@@ -271,20 +511,24 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
             </View>
           ) : null}
           {runningCount > 0 ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 2.5 }}>
-              <View
-                style={{
-                  width: 5.5,
-                  height: 5.5,
-                  borderRadius: 999,
-                  backgroundColor: theme.colors.accent,
-                }}
-              />
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 2,
+                paddingHorizontal: 5,
+                paddingVertical: 1,
+                borderRadius: 999,
+                backgroundColor: withAlpha(theme.colors.accent, dark ? 0.16 : 0.12),
+              }}
+            >
+              <LiveRadarDot color={theme.colors.accent} size={4.5} />
               <Text
                 style={{
                   color: theme.colors.accent,
                   fontSize: 10,
                   fontWeight: "600",
+                  fontVariant: ["tabular-nums"],
                 }}
               >
                 {runningCount}
@@ -302,7 +546,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   isActive,
   section,
   nowMs,
-  showProjectTag,
+  dark,
   theme,
   t,
   onOpen,
@@ -312,7 +556,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   isActive: boolean;
   section: SectionKey;
   nowMs: number;
-  showProjectTag: boolean;
+  dark: boolean;
   theme: SidebarTheme;
   t: TranslateFn;
   onOpen: (ref: WorkspaceRef) => void;
@@ -355,14 +599,18 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   const tsMs = workspaceActivityMs(ws);
   const relTime = formatCompactTime(tsMs, nowMs);
 
-  const badgeDotColor =
+  const isRunningRow = ws.indicator === "running";
+  const isNeedsRow =
+    ws.indicator === "needs_input" ||
+    ws.indicator === "failed" ||
+    ws.indicator === "attention";
+
+  const alertColor =
     ws.indicator === "failed"
       ? theme.colors.statusDanger
       : ws.indicator === "needs_input"
         ? theme.colors.statusWarning
-        : ws.indicator === "running" || ws.indicator === "attention"
-          ? theme.colors.accent
-          : null;
+        : theme.colors.accent;
 
   const statusText =
     ws.indicator === "failed"
@@ -377,6 +625,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
 
   return (
     <Pressable
+      testID={isActive ? "op-alma-row-active" : undefined}
       onPress={() => onOpen(ws.ref)}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
@@ -384,8 +633,8 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
         position: "relative",
         flexDirection: "row",
         alignItems: "center",
-        gap: 7,
-        minHeight: 29,
+        gap: 7.5,
+        minHeight: 30,
         paddingHorizontal: 8,
         paddingVertical: 4,
         borderRadius: 8,
@@ -400,6 +649,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
     >
       {isActive ? (
         <View
+          testID="op-alma-active-bar"
           pointerEvents="none"
           style={{
             position: "absolute",
@@ -415,43 +665,28 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
 
       <View
         style={{
-          position: "relative",
           width: 16,
           height: 16,
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
-          opacity: section === "earlier" && !isActive ? 0.72 : 0.92,
+          opacity: section === "earlier" && !isActive ? 0.78 : 0.96,
         }}
       >
         {primaryAgentRef ? (
           <AgentLeadingIcon
             agentRef={primaryAgentRef}
+            dark={dark}
             fallbackColor={theme.colors.foregroundMuted}
-            size={14}
+            size={14.5}
           />
         ) : (
           <Icon
             name={ws.projectKind === "git" ? "GitBranch" : "Folder"}
             size={13}
-            color={theme.colors.foregroundMuted}
+            color={projectEmblemTint(ws.projectDisplayName || title, dark)}
           />
         )}
-        {badgeDotColor ? (
-          <View
-            style={{
-              position: "absolute",
-              right: -1.5,
-              bottom: -1.5,
-              width: 6,
-              height: 6,
-              borderRadius: 999,
-              backgroundColor: badgeDotColor,
-              borderWidth: 1,
-              borderColor: isActive ? theme.colors.surface2 : theme.colors.surface0,
-            }}
-          />
-        ) : null}
       </View>
 
       <Text
@@ -463,10 +698,10 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
           color: isActive
             ? theme.colors.foreground
             : section === "earlier"
-              ? withAlpha(theme.colors.foreground, 0.8)
+              ? withAlpha(theme.colors.foreground, 0.82)
               : theme.colors.foreground,
           fontSize: 12.5,
-          fontWeight: isActive ? "600" : "400",
+          fontWeight: isActive || isRunningRow ? "500" : "400",
         }}
       >
         {title}
@@ -510,48 +745,50 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
             </Text>
           ) : null}
         </Pressable>
-      ) : statusText ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
-          <View
-            style={{
-              width: 5,
-              height: 5,
-              borderRadius: 999,
-              backgroundColor: badgeDotColor ?? theme.colors.statusWarning,
-            }}
-          />
+      ) : isNeedsRow && statusText ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 3,
+            paddingHorizontal: 6,
+            paddingVertical: 1.5,
+            borderRadius: 999,
+            backgroundColor: withAlpha(alertColor, dark ? 0.15 : 0.11),
+            flexShrink: 0,
+          }}
+        >
+          <LiveRadarDot color={alertColor} size={4.5} />
           <Text
             style={{
-              color: badgeDotColor ?? theme.colors.statusWarning,
-              fontSize: 10.5,
-              fontWeight: "500",
+              color: alertColor,
+              fontSize: 10,
+              fontWeight: "600",
             }}
           >
             {statusText}
           </Text>
         </View>
-      ) : (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
-          {showProjectTag && ws.projectDisplayName ? (
-            <Text
-              numberOfLines={1}
-              style={{
-                maxWidth: 64,
-                color: withAlpha(theme.colors.foregroundMuted, 0.72),
-                fontSize: 10,
-              }}
-            >
-              {ws.projectDisplayName}
-            </Text>
-          ) : null}
+      ) : isRunningRow ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4.5,
+            paddingHorizontal: 6,
+            paddingVertical: 2,
+            borderRadius: 999,
+            backgroundColor: withAlpha(theme.colors.accent, dark ? 0.13 : 0.1),
+            flexShrink: 0,
+          }}
+        >
+          <LiveOrbitSpinner color={theme.colors.accent} size={10.5} />
           {relTime ? (
             <Text
               style={{
-                color:
-                  section === "working"
-                    ? theme.colors.accent
-                    : withAlpha(theme.colors.foregroundMuted, 0.78),
+                color: theme.colors.accent,
                 fontSize: 10.5,
+                fontWeight: "500",
                 fontVariant: ["tabular-nums"],
               }}
             >
@@ -559,7 +796,18 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
             </Text>
           ) : null}
         </View>
-      )}
+      ) : relTime ? (
+        <Text
+          style={{
+            color: withAlpha(theme.colors.foregroundMuted, 0.72),
+            fontSize: 10.5,
+            fontVariant: ["tabular-nums"],
+            flexShrink: 0,
+          }}
+        >
+          {relTime}
+        </Text>
+      ) : null}
     </Pressable>
   );
 });
@@ -575,6 +823,7 @@ export function AlmaSidebarView({
   const paseo = usePaseo();
   const toast = useToast();
   const hosts = useHosts();
+  const dark = isDarkSurface(theme.colors.surface0);
 
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
   const [projectsExpanded, setProjectsExpanded] = useState(false);
@@ -664,7 +913,6 @@ export function AlmaSidebarView({
     return dups;
   }, [projectGroups]);
 
-  // Clear project filter if that project disappears
   useEffect(() => {
     if (selectedProjectKey && !projectGroups.some((g) => g.key === selectedProjectKey)) {
       setSelectedProjectKey(null);
@@ -676,10 +924,7 @@ export function AlmaSidebarView({
       return projectGroups;
     }
     const head = projectGroups.slice(0, DEFAULT_VISIBLE_PROJECTS);
-    if (
-      selectedProjectKey &&
-      !head.some((g) => g.key === selectedProjectKey)
-    ) {
+    if (selectedProjectKey && !head.some((g) => g.key === selectedProjectKey)) {
       const selected = projectGroups.find((g) => g.key === selectedProjectKey);
       if (selected) {
         return [...head.slice(0, DEFAULT_VISIBLE_PROJECTS - 1), selected];
@@ -690,7 +935,6 @@ export function AlmaSidebarView({
 
   const hiddenProjectCount = Math.max(0, projectGroups.length - visibleProjectGroups.length);
 
-  // Grouped workspace rows filtered by active project card
   const sectionGroups = useWorkspaces({
     where: (ws) => {
       if (ws.background || ws.archivingAt) return false;
@@ -810,17 +1054,18 @@ export function AlmaSidebarView({
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {/* "All" tile */}
           <Pressable
+            testID={selectedProjectKey === null ? "op-alma-card-selected" : undefined}
             onPress={() => setSelectedProjectKey(null)}
             style={({ pressed }) => ({
               flexBasis: "47%",
               flexGrow: 1,
               maxWidth: "50%",
               minWidth: 0,
-              borderRadius: 9,
+              borderRadius: 10,
               borderWidth: 1,
               borderColor:
                 selectedProjectKey === null
-                  ? withAlpha(theme.colors.accent, 0.5)
+                  ? withAlpha(theme.colors.accent, 0.52)
                   : theme.colors.border,
               backgroundColor:
                 selectedProjectKey === null
@@ -829,20 +1074,24 @@ export function AlmaSidebarView({
                     ? withAlpha(theme.colors.surface2, 0.72)
                     : theme.colors.surface1,
               paddingHorizontal: 8,
-              paddingVertical: 6.5,
-              gap: 3,
+              paddingVertical: 7,
+              gap: 5,
             })}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              <Icon
-                name="Layers"
-                size={11.5}
-                color={
-                  selectedProjectKey === null
-                    ? theme.colors.accent
-                    : theme.colors.foregroundMuted
-                }
-              />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View
+                style={{
+                  width: 19,
+                  height: 19,
+                  borderRadius: 5.5,
+                  backgroundColor: withAlpha(theme.colors.accent, dark ? 0.18 : 0.12),
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <Icon name="Layers" size={11} color={theme.colors.accent} />
+              </View>
               <Text
                 numberOfLines={1}
                 style={{
@@ -870,20 +1119,24 @@ export function AlmaSidebarView({
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                 {totalNeeds > 0 ? (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 2.5 }}>
-                    <View
-                      style={{
-                        width: 5.5,
-                        height: 5.5,
-                        borderRadius: 999,
-                        backgroundColor: theme.colors.statusWarning,
-                      }}
-                    />
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 2,
+                      paddingHorizontal: 5,
+                      paddingVertical: 1,
+                      borderRadius: 999,
+                      backgroundColor: withAlpha(theme.colors.statusWarning, dark ? 0.16 : 0.12),
+                    }}
+                  >
+                    <LiveRadarDot color={theme.colors.statusWarning} size={4.5} />
                     <Text
                       style={{
                         color: theme.colors.statusWarning,
                         fontSize: 10,
                         fontWeight: "600",
+                        fontVariant: ["tabular-nums"],
                       }}
                     >
                       {totalNeeds}
@@ -891,20 +1144,24 @@ export function AlmaSidebarView({
                   </View>
                 ) : null}
                 {totalRunning > 0 ? (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 2.5 }}>
-                    <View
-                      style={{
-                        width: 5.5,
-                        height: 5.5,
-                        borderRadius: 999,
-                        backgroundColor: theme.colors.accent,
-                      }}
-                    />
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 2,
+                      paddingHorizontal: 5,
+                      paddingVertical: 1,
+                      borderRadius: 999,
+                      backgroundColor: withAlpha(theme.colors.accent, dark ? 0.16 : 0.12),
+                    }}
+                  >
+                    <LiveRadarDot color={theme.colors.accent} size={4.5} />
                     <Text
                       style={{
                         color: theme.colors.accent,
                         fontSize: 10,
                         fontWeight: "600",
+                        fontVariant: ["tabular-nums"],
                       }}
                     >
                       {totalRunning}
@@ -929,6 +1186,7 @@ export function AlmaSidebarView({
                 runningCount={runningCountMap.get(group.key) ?? 0}
                 needsCount={needsCountMap.get(group.key) ?? 0}
                 hostLabel={hostLabel}
+                dark={dark}
                 theme={theme}
                 t={t}
                 onSelect={handleToggleProject}
@@ -994,6 +1252,11 @@ export function AlmaSidebarView({
                 })}
               >
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                  {key === "working" ? (
+                    <LiveRadarDot color={theme.colors.accent} size={5} />
+                  ) : key === "needs_you" ? (
+                    <LiveRadarDot color={theme.colors.statusWarning} size={5} />
+                  ) : null}
                   <Text
                     style={{
                       color:
@@ -1038,7 +1301,7 @@ export function AlmaSidebarView({
                         isActive={isActive}
                         section={key}
                         nowMs={nowMs}
-                        showProjectTag={selectedProjectKey === null && !layout.compact}
+                        dark={dark}
                         theme={theme}
                         t={t}
                         onOpen={handleOpenWorkspace}
