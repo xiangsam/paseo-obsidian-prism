@@ -147,11 +147,9 @@ function classifyWorkspaceSection(
   ws: PluginWorkspaceSnapshot,
   todayCutoffMs: number,
 ): SectionKey {
-  if (
-    ws.indicator === "needs_input" ||
-    ws.indicator === "failed" ||
-    ws.indicator === "attention"
-  ) {
+  // Only workspaces genuinely blocked on user approval/input or errored belong in "Needs you".
+  // Unread finished workspaces (indicator === "attention") stay in Today / Earlier with a quiet unread dot.
+  if (ws.indicator === "needs_input" || ws.indicator === "failed") {
     return "needs_you";
   }
   if (ws.indicator === "running") {
@@ -604,26 +602,18 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   const relTime = formatCompactTime(tsMs, nowMs);
 
   const isRunningRow = ws.indicator === "running";
-  const isNeedsRow =
-    ws.indicator === "needs_input" ||
-    ws.indicator === "failed" ||
-    ws.indicator === "attention";
+  const isNeedsRow = ws.indicator === "needs_input" || ws.indicator === "failed";
+  const isUnreadFinished = ws.indicator === "attention";
 
   const alertColor =
-    ws.indicator === "failed"
-      ? theme.colors.statusDanger
-      : ws.indicator === "needs_input"
-        ? theme.colors.statusWarning
-        : theme.colors.accent;
+    ws.indicator === "failed" ? theme.colors.statusDanger : theme.colors.statusWarning;
 
   const statusText =
     ws.indicator === "failed"
       ? t("alma_statusFailed")
       : ws.indicator === "needs_input"
         ? t("alma_statusNeedsInput")
-        : ws.indicator === "attention"
-          ? t("alma_statusAttention")
-          : null;
+        : null;
 
   const showArchiveAction = Platform.OS === "web" && (hovered || confirmArchive);
 
@@ -805,17 +795,32 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
             </Text>
           ) : null}
         </View>
-      ) : relTime ? (
-        <Text
-          style={{
-            color: withAlpha(theme.colors.foregroundMuted, 0.72),
-            fontSize: 10.5,
-            fontVariant: ["tabular-nums"],
-            flexShrink: 0,
-          }}
-        >
-          {relTime}
-        </Text>
+      ) : relTime || isUnreadFinished ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
+          {isUnreadFinished ? (
+            <View
+              style={{
+                width: 5,
+                height: 5,
+                borderRadius: 999,
+                backgroundColor: theme.colors.accent,
+              }}
+            />
+          ) : null}
+          {relTime ? (
+            <Text
+              style={{
+                color: isUnreadFinished
+                  ? theme.colors.foregroundMuted
+                  : withAlpha(theme.colors.foregroundMuted, 0.72),
+                fontSize: 10.5,
+                fontVariant: ["tabular-nums"],
+              }}
+            >
+              {relTime}
+            </Text>
+          ) : null}
+        </View>
       ) : null}
     </Pressable>
   );
@@ -876,9 +881,7 @@ export function AlmaSidebarView({
     where: (ws) =>
       !ws.background &&
       !ws.archivingAt &&
-      (ws.indicator === "needs_input" ||
-        ws.indicator === "failed" ||
-        ws.indicator === "attention"),
+      (ws.indicator === "needs_input" || ws.indicator === "failed"),
     groupBy: (ws) => `${ws.hostId}:${ws.projectId}`,
   });
 
