@@ -26,7 +26,7 @@ import { setCompactThinkingEnabled } from "./thinking";
 import { setSidebarHarnessIconsEnabled } from "./sidebar-harness-icons";
 import { setTuiHandoffEnabled } from "./tui-handoff-state";
 import { messages } from "./translations";
-import { updatePrismWebEffects } from "./web";
+import { syncPrismWebTheme, updatePrismWebEffects } from "./web";
 
 const THEME_NAME_KEYS: Record<
   ObsidianPrismThemeId,
@@ -46,6 +46,10 @@ const THEME_NAME_KEYS: Record<
 export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const { t } = useTranslation(messages);
   const settings = useSettings(obsidianPrismEffectsSettings);
+
+  useEffect(() => {
+    syncPrismWebTheme();
+  }, [theme.colors.surface0, theme.colors.accent, theme.colors.border]);
 
   useEffect(() => {
     if (settings.status === "ready") {

@@ -17,6 +17,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Platform, Pressable, Text, View } from "react-native";
 import { normalizeHarnessProvider } from "./sidebar-harness-icons";
 import { messages } from "./translations";
+import { syncPrismWebTheme } from "./web";
 
 type TranslateFn = (key: keyof typeof messages.resources.en) => string;
 type SidebarTheme = PluginSidebarViewProps["theme"];
@@ -838,6 +839,10 @@ export function AlmaSidebarView({
   const toast = useToast();
   const hosts = useHosts();
   const dark = isDarkSurface(theme.colors.surface0);
+
+  useEffect(() => {
+    syncPrismWebTheme();
+  }, [theme.colors.surface0, theme.colors.accent, theme.colors.border]);
 
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
   const [projectsExpanded, setProjectsExpanded] = useState(false);

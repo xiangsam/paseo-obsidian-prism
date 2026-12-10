@@ -38,6 +38,7 @@ interface MinimalElement {
 interface MinimalFocusEvent {
   target: unknown;
   relatedTarget: unknown;
+  key?: string;
 }
 
 interface MinimalComputedStyle {
@@ -1506,6 +1507,7 @@ interface WebEffectsController {
   colorSchemeQuery: MinimalMediaQueryList | null;
   onColorSchemeChange: (() => void) | null;
   scheduledFrame: number | null;
+  themeFollowUpTimer?: number | null;
   chromeTagTimer: number | null;
   seamIdleHandle: number | null;
   seamIdleIsNative: boolean;
@@ -1522,6 +1524,8 @@ interface WebEffectsController {
   onFocusIn: ((event: MinimalFocusEvent) => void) | null;
   onFocusOut: ((event: MinimalFocusEvent) => void) | null;
   onVisibilityChange: ((event: MinimalFocusEvent) => void) | null;
+  onThemeClick?: ((event: MinimalFocusEvent) => void) | null;
+  onThemeKeyUp?: ((event: MinimalFocusEvent) => void) | null;
 }
 
 function getController(): WebEffectsController | undefined {
@@ -1541,6 +1545,7 @@ function createController(initial: ObsidianPrismEffectsSettings): WebEffectsCont
     colorSchemeQuery: null,
     onColorSchemeChange: null,
     scheduledFrame: null,
+    themeFollowUpTimer: null,
     chromeTagTimer: null,
     seamIdleHandle: null,
     seamIdleIsNative: false,
@@ -1557,6 +1562,8 @@ function createController(initial: ObsidianPrismEffectsSettings): WebEffectsCont
     onFocusIn: null,
     onFocusOut: null,
     onVisibilityChange: null,
+    onThemeClick: null,
+    onThemeKeyUp: null,
   };
   (globalThis as Record<PropertyKey, unknown>)[CONTROLLER_KEY] = ctrl;
   return ctrl;
@@ -2283,6 +2290,32 @@ function scheduleSync(ctrl: WebEffectsController): void {
   }
 }
 
+/**
+ * Paseo reuses a single Unistyles theme slot (`pluginDark` / `pluginLight`) across all
+ * dark or light plugin themes and mutates CSS variables via CSSOM `insertRule`/`deleteRule`
+ * without altering `<html class>` or `<head>` childList. Resync immediately on the next
+ * animation frame plus one short post-commit follow-up to catch async theme writes.
+ */
+function scheduleThemeResync(ctrl: WebEffectsController): void {
+  scheduleSync(ctrl);
+  if (typeof setTimeout !== "function") return;
+  if (ctrl.themeFollowUpTimer != null && typeof clearTimeout === "function") {
+    clearTimeout(ctrl.themeFollowUpTimer);
+  }
+  ctrl.themeFollowUpTimer = setTimeout(() => {
+    ctrl.themeFollowUpTimer = null;
+    if (ctrl.refCount > 0) {
+      syncDocumentAttributes(ctrl);
+    }
+  }, 85);
+}
+
+export function syncPrismWebTheme(): void {
+  const ctrl = getController();
+  if (!ctrl || Platform.OS !== "web" || ctrl.refCount <= 0) return;
+  scheduleThemeResync(ctrl);
+}
+
 function hasRelevantStyleMutation(records: readonly MinimalMutationRecord[]): boolean {
   for (const rec of records) {
     if (rec.type === "attributes") return true;
@@ -2366,6 +2399,7 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
 
     const activeCtrl = ctrl;
     ctrl.onFocusIn = (event: MinimalFocusEvent) => {
+      scheduleSync(activeCtrl);
       setFocusedComposerCard(activeCtrl, findComposerCardFromTarget(event.target));
     };
     ctrl.onFocusOut = (event: MinimalFocusEvent) => {
@@ -2377,6 +2411,9 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
     };
     ctrl.onVisibilityChange = () => {
       syncVisibilityAttribute();
+      if (!document.hidden) {
+        scheduleSync(activeCtrl);
+      }
     };
     document.addEventListener("focusin", ctrl.onFocusIn, true);
     document.addEventListener("focusout", ctrl.onFocusOut, true);
@@ -2385,11 +2422,39 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
 
     if (typeof matchMedia === "function") {
       ctrl.colorSchemeQuery = matchMedia("(prefers-color-scheme: dark)");
-      ctrl.onColorSchemeChange = () => scheduleSync(activeCtrl);
+      ctrl.onColorSchemeChange = () => scheduleThemeResync(activeCtrl);
       ctrl.colorSchemeQuery.addEventListener("change", ctrl.onColorSchemeChange);
     }
   } else {
     syncDocumentAttributes(ctrl);
+  }
+
+  // Always ensure CSSOM theme-switch interaction listeners are attached (including after
+  // hot-reload when another host kept ctrl.refCount > 0).
+  if (!ctrl.onThemeClick) {
+    const activeCtrl = ctrl;
+    ctrl.onThemeClick = () => {
+      scheduleThemeResync(activeCtrl);
+    };
+    document.addEventListener("click", ctrl.onThemeClick, true);
+  }
+  if (!ctrl.onThemeKeyUp) {
+    const activeCtrl = ctrl;
+    ctrl.onThemeKeyUp = (event: MinimalFocusEvent) => {
+      const k = event.key;
+      if (
+        k === "Enter" ||
+        k === " " ||
+        k === "ArrowUp" ||
+        k === "ArrowDown" ||
+        k === "ArrowLeft" ||
+        k === "ArrowRight" ||
+        k === "Escape"
+      ) {
+        scheduleThemeResync(activeCtrl);
+      }
+    };
+    document.addEventListener("keyup", ctrl.onThemeKeyUp, true);
   }
 
   let disposedThisHandle = false;
@@ -2411,6 +2476,12 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
     if (current.onVisibilityChange) {
       document.removeEventListener("visibilitychange", current.onVisibilityChange, false);
     }
+    if (current.onThemeClick) {
+      document.removeEventListener("click", current.onThemeClick, true);
+    }
+    if (current.onThemeKeyUp) {
+      document.removeEventListener("keyup", current.onThemeKeyUp, true);
+    }
     if (current.colorSchemeQuery && current.onColorSchemeChange) {
       current.colorSchemeQuery.removeEventListener("change", current.onColorSchemeChange);
     }
@@ -2418,6 +2489,9 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
     current.bodyObserver?.disconnect();
     if (current.scheduledFrame !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(current.scheduledFrame);
+    }
+    if (current.themeFollowUpTimer != null && typeof clearTimeout === "function") {
+      clearTimeout(current.themeFollowUpTimer);
     }
     if (current.chromeTagTimer !== null && typeof clearTimeout === "function") {
       clearTimeout(current.chromeTagTimer);
