@@ -170,21 +170,29 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const accent = colors.accent ?? colors.foreground;
   const glassBase = colors.raised;
   const shadow = isDark
-    ? "0 16px 40px -12px rgba(0, 0, 0, 0.58), 0 2px 8px -2px rgba(0, 0, 0, 0.38)"
-    : "0 14px 34px -12px rgba(15, 23, 42, 0.16), 0 2px 6px -2px rgba(15, 23, 42, 0.08)";
+    ? "0 18px 44px -14px rgba(0, 0, 0, 0.62), 0 2px 10px -2px rgba(0, 0, 0, 0.36)"
+    : "0 14px 36px -12px rgba(15, 23, 42, 0.14), 0 2px 6px -2px rgba(15, 23, 42, 0.06)";
   const composerShadow = isDark
-    ? "0 10px 28px -10px rgba(0, 0, 0, 0.65), 0 2px 6px -2px rgba(0, 0, 0, 0.42)"
-    : "0 10px 26px -10px rgba(15, 23, 42, 0.14), 0 2px 6px -2px rgba(15, 23, 42, 0.06)";
-  const specularStrong = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.96)";
-  const sheenTop = isDark ? "rgba(255, 255, 255, 0.045)" : "rgba(255, 255, 255, 0.72)";
-  const pillRing = isDark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.11)";
-  const pillShadow = isDark ? "rgba(0, 0, 0, 0.52)" : "rgba(15, 23, 42, 0.12)";
-  const chipBg = isDark ? "rgba(255, 255, 255, 0.045)" : "rgba(15, 23, 42, 0.04)";
-  const chipHover = isDark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.075)";
-  const chipBorder = isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(15, 23, 42, 0.12)";
-  const borderHover = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.22)";
-  const hairline = isDark ? "rgba(218, 224, 240, 0.085)" : "rgba(15, 23, 42, 0.095)";
-  const hairlineSubtle = isDark ? "rgba(218, 224, 240, 0.055)" : "rgba(15, 23, 42, 0.065)";
+    ? "0 14px 36px -14px rgba(0, 0, 0, 0.64), 0 2px 8px -2px rgba(0, 0, 0, 0.36)"
+    : "0 10px 28px -12px rgba(15, 23, 42, 0.12), 0 2px 6px -2px rgba(15, 23, 42, 0.05)";
+  const specularSoft = isDark ? "rgba(255, 255, 255, 0.08)" : specularEdge;
+  const specularStrong = isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.94)";
+  const sheenTop = isDark ? "rgba(255, 255, 255, 0.032)" : "rgba(255, 255, 255, 0.62)";
+  const glassRim = isDark ? "rgba(255, 255, 255, 0.072)" : "rgba(15, 23, 42, 0.088)";
+  const glassRimSubtle = isDark ? "rgba(255, 255, 255, 0.056)" : "rgba(15, 23, 42, 0.072)";
+  const pillRing = isDark ? "rgba(255, 255, 255, 0.062)" : "rgba(15, 23, 42, 0.085)";
+  const pillShadow = isDark ? "rgba(0, 0, 0, 0.52)" : "rgba(15, 23, 42, 0.10)";
+  const chipBg = isDark ? "rgba(255, 255, 255, 0.032)" : "rgba(15, 23, 42, 0.034)";
+  const chipHover = isDark ? "rgba(255, 255, 255, 0.068)" : "rgba(15, 23, 42, 0.068)";
+  const chipBorder = isDark ? "rgba(255, 255, 255, 0.065)" : "rgba(15, 23, 42, 0.09)";
+  const borderHover = isDark ? "rgba(255, 255, 255, 0.125)" : "rgba(15, 23, 42, 0.18)";
+  const hairline = isDark ? "rgba(218, 224, 240, 0.078)" : "rgba(15, 23, 42, 0.085)";
+  const hairlineSubtle = isDark ? "rgba(218, 224, 240, 0.048)" : "rgba(15, 23, 42, 0.055)";
+  const glassFloatBg = `color-mix(in srgb, ${glassBase} ${isDark ? "62%" : "74%"}, transparent)`;
+  const composerGlassBg = `color-mix(in srgb, ${glassBase} ${isDark ? "72%" : "82%"}, transparent)`;
+  const bubbleUserBg = `color-mix(in srgb, ${colors.surface3 ?? colors.control} ${isDark ? "44%" : "56%"}, transparent)`;
+  const bubbleAsstBg = `color-mix(in srgb, ${glassBase} ${isDark ? "56%" : "78%"}, transparent)`;
+  const sidebarActiveBg = `color-mix(in srgb, ${colors.sidebarSelected ?? colors.control} ${isDark ? "56%" : "72%"}, transparent)`;
   const stopBg = isDark
     ? preset.id === "obsidian-warm"
       ? "linear-gradient(180deg, #BA6254, #9E4E42)"
@@ -306,12 +314,19 @@ html[data-obsidian-prism="${preset.id}"] {
   --op-accent-24: color-mix(in srgb, ${accent} 24%, transparent);
   --op-accent-14: color-mix(in srgb, ${accent} 14%, transparent);
   --op-glass-bg: ${glassBase};
+  --op-glass-float-bg: ${glassFloatBg};
+  --op-composer-glass-bg: ${composerGlassBg};
+  --op-bubble-user-bg: ${bubbleUserBg};
+  --op-bubble-asst-bg: ${bubbleAsstBg};
+  --op-sidebar-active-bg: ${sidebarActiveBg};
   --op-surface3: ${colors.surface3 ?? colors.control};
   --op-glass-border: ${colors.border};
+  --op-glass-rim: ${glassRim};
+  --op-glass-rim-subtle: ${glassRimSubtle};
   --op-border-hover: ${borderHover};
   --op-hairline: ${hairline};
   --op-hairline-subtle: ${hairlineSubtle};
-  --op-specular: ${specularEdge};
+  --op-specular: ${specularSoft};
   --op-specular-strong: ${specularStrong};
   --op-sheen-top: ${sheenTop};
   --op-pill-ring: ${pillRing};
@@ -430,15 +445,24 @@ html[data-obsidian-prism] [data-testid="op-alma-active-bar"] {
 }
 
 html[data-obsidian-prism] [data-testid="op-alma-card-selected"] {
+  background-color: var(--op-sidebar-active-bg) !important;
   background-image: linear-gradient(180deg, var(--op-sheen-top), transparent 72%) !important;
   box-shadow:
-    inset 0 1px 0 var(--op-specular-strong),
-    0 4px 14px -8px var(--op-pill-shadow) !important;
+    inset 0 0.5px 0 var(--op-specular-strong),
+    0 6px 18px -12px var(--op-pill-shadow) !important;
 }
 
 html[data-obsidian-prism] [data-testid="op-alma-row-active"] {
-  background-image: linear-gradient(180deg, var(--op-sheen-top), transparent 74%) !important;
-  box-shadow: inset 0 1px 0 var(--op-specular) !important;
+  background-color: var(--op-sidebar-active-bg) !important;
+  background-image: linear-gradient(
+    96deg,
+    color-mix(in srgb, var(--op-accent) 9%, var(--op-sheen-top)) 0%,
+    transparent 74%
+  ) !important;
+  box-shadow:
+    inset 0 0.5px 0 var(--op-specular-strong),
+    inset 0 0 0 1px var(--op-pill-ring),
+    0 4px 16px -10px var(--op-pill-shadow) !important;
 }
 
 ${presetBlocks}
@@ -575,18 +599,23 @@ html[data-obsidian-prism][data-op-glass="on"] [data-testid="combobox-desktop-con
 html[data-obsidian-prism][data-op-glass="on"] [data-testid="composer-autocomplete-popover"],
 html[data-obsidian-prism][data-op-glass="on"] [data-testid="command-center-panel"],
 html[data-obsidian-prism][data-op-glass="on"] [data-testid="chat-outline-preview"] {
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  box-shadow: inset 0 1px 0 var(--op-specular), var(--op-shadow);
+  background-color: var(--op-glass-float-bg) !important;
+  backdrop-filter: blur(26px) saturate(175%) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(175%) !important;
+  border-color: var(--op-glass-rim) !important;
+  box-shadow:
+    inset 0 0.5px 0 var(--op-specular-strong),
+    var(--op-shadow) !important;
 }
 
 html[data-obsidian-prism][data-op-glass="on"] [data-testid="scroll-to-bottom-button"] {
-  backdrop-filter: blur(16px) saturate(155%);
-  -webkit-backdrop-filter: blur(16px) saturate(155%);
-  border: 1px solid var(--op-chip-border) !important;
+  background-color: var(--op-glass-float-bg) !important;
+  backdrop-filter: blur(22px) saturate(165%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(165%) !important;
+  border: 1px solid var(--op-glass-rim) !important;
   box-shadow:
-    inset 0 1px 0 var(--op-specular-strong),
-    0 8px 22px -6px var(--op-pill-shadow) !important;
+    inset 0 0.5px 0 var(--op-specular-strong),
+    0 8px 24px -8px var(--op-pill-shadow) !important;
 }
 
 html[data-obsidian-prism][data-op-glass="on"] [data-testid="scroll-to-bottom-button"]:hover {
@@ -677,17 +706,27 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="chat-outline-rail"
   background-color: var(--op-accent-55) !important;
 }
 
-/* 3.6. Conversation surfaces: user bubble, smoked code blocks, markdown & timeline cards */
-html[data-obsidian-prism] [data-testid="user-message"] > div > div[data-pb-user-bubble="1"] {
-  background-color: var(--op-surface3) !important;
+/* 3.6. Conversation surfaces: smoked crystal bubbles, recessed code blocks, markdown & timeline cards */
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="user-message"] > div > div:not([role="button"]):not([data-testid="user-message-trailing-row"]) {
+  background-color: var(--op-bubble-user-bg) !important;
+  border: 1px solid var(--op-glass-rim-subtle) !important;
+  background-image: linear-gradient(180deg, var(--op-sheen-top) 0%, transparent 56%) !important;
+  box-shadow:
+    inset 0 0.5px 0 var(--op-specular),
+    0 6px 20px -12px var(--op-pill-shadow) !important;
 }
 
-html[data-obsidian-prism][data-op-composer="on"] [data-testid="user-message"] > div > div:not([role="button"]):not([data-testid="user-message-trailing-row"]) {
-  border: 1px solid var(--op-pill-ring);
-  background-image: linear-gradient(176deg, var(--op-sheen-top), transparent 58%);
+html[data-obsidian-prism][data-op-composer="on"] [data-pb-assistant-bubble="1"] {
+  background-color: var(--op-bubble-asst-bg) !important;
+  background-image: linear-gradient(180deg, var(--op-sheen-top) 0%, transparent 48%) !important;
+  border-color: var(--op-glass-rim-subtle) !important;
   box-shadow:
-    inset 0 1px 0 var(--op-specular-strong),
-    0 4px 16px -8px var(--op-pill-shadow);
+    inset 0 0.5px 0 var(--op-specular),
+    0 8px 24px -16px var(--op-pill-shadow) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-pb-assistant-bubble="1"][data-pb-decision-unread="1"] {
+  border-color: rgba(245, 158, 11, 0.36) !important;
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-paseo-markdown-tag="pre"] {
@@ -811,11 +850,16 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-history"][
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-search"][aria-selected="true"],
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"][aria-selected="true"] {
   position: relative;
-  background-image: linear-gradient(175deg, var(--op-sheen-top), transparent 64%) !important;
+  background-color: var(--op-sidebar-active-bg) !important;
+  background-image: linear-gradient(
+    96deg,
+    color-mix(in srgb, var(--op-accent) 9%, var(--op-sheen-top)) 0%,
+    transparent 72%
+  ) !important;
   box-shadow:
-    inset 0 1px 0 var(--op-specular-strong),
+    inset 0 0.5px 0 var(--op-specular-strong),
     inset 0 0 0 1px var(--op-pill-ring),
-    0 4px 14px -6px var(--op-pill-shadow) !important;
+    0 4px 16px -10px var(--op-pill-shadow) !important;
 }
 
 html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-workspace-row-"][aria-selected="true"]::before,
@@ -824,9 +868,9 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid="sidebar-schedules"
   content: "";
   position: absolute;
   left: 2px;
-  top: 22%;
-  bottom: 22%;
-  width: 3px;
+  top: 24%;
+  bottom: 24%;
+  width: 2.5px;
   border-radius: 999px;
   background: var(--op-bar-grad);
   box-shadow: var(--op-bar-glow);
@@ -973,15 +1017,28 @@ html[data-obsidian-prism][data-op-sidebar="on"] [data-testid^="sidebar-project-n
 
 ${SIDEBAR_HARNESS_ICON_CSS}
 
-/* 5. Sculpted composer card, tactile selector capsules & restrained glass stop button */
+/* 5. Sculpted smoked-glass composer card, quiet frosted capsules & restrained glass stop button */
 html[data-obsidian-prism][data-op-composer="on"] [data-op-composer-card="1"] {
   position: relative !important;
-  background-image: linear-gradient(176deg, var(--op-sheen-top), transparent 46%);
-  box-shadow: inset 0 1px 0 var(--op-specular), var(--op-composer-shadow);
+  background-color: var(--op-composer-glass-bg) !important;
+  background-image: linear-gradient(180deg, var(--op-sheen-top) 0%, transparent 46%) !important;
+  box-shadow:
+    inset 0 0.5px 0 var(--op-specular),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    var(--op-composer-shadow);
 }
 
-html[data-obsidian-prism][data-op-composer="on"] [data-op-composer-card="1"]:hover {
-  border-color: var(--op-border-hover);
+html[data-obsidian-prism][data-op-composer="on"][data-op-glass="on"] [data-op-composer-card="1"] {
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-composer-card="1"]:not([data-op-composer-focused="1"]) {
+  border-color: var(--op-glass-rim) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-op-composer-card="1"]:not([data-op-composer-focused="1"]):hover {
+  border-color: var(--op-border-hover) !important;
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-testid="combined-model-selector"],
@@ -992,7 +1049,7 @@ html[data-obsidian-prism][data-op-composer="on"] [data-testid="mode-control"] {
   border-radius: 999px !important;
   padding-left: 9px !important;
   padding-right: 9px !important;
-  box-shadow: inset 0 1px 0 var(--op-specular) !important;
+  box-shadow: inset 0 0.5px 0 var(--op-specular) !important;
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-testid="combined-model-selector"]:hover,
