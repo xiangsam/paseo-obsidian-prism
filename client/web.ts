@@ -189,6 +189,10 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const hairline = isDark ? "rgba(218, 224, 240, 0.078)" : "rgba(15, 23, 42, 0.085)";
   const hairlineSubtle = isDark ? "rgba(218, 224, 240, 0.048)" : "rgba(15, 23, 42, 0.055)";
   const glassFloatBg = `color-mix(in srgb, ${glassBase} ${isDark ? "62%" : "74%"}, transparent)`;
+  const pillGlassBg = `color-mix(in srgb, ${colors.control} ${isDark ? "44%" : "78%"}, transparent)`;
+  const pillGlassHover = `color-mix(in srgb, ${colors.control} ${isDark ? "62%" : "88%"}, transparent)`;
+  const pillSheen = isDark ? "rgba(255, 255, 255, 0.045)" : "rgba(255, 255, 255, 0.65)";
+  const pillGlassRim = isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(15, 23, 42, 0.085)";
   const composerGlassBg = `color-mix(in srgb, ${glassBase} ${isDark ? "72%" : "82%"}, transparent)`;
   const bubbleUserBg = `color-mix(in srgb, ${colors.surface3 ?? colors.control} ${isDark ? "44%" : "56%"}, transparent)`;
   const bubbleAsstBg = `color-mix(in srgb, ${glassBase} ${isDark ? "56%" : "78%"}, transparent)`;
@@ -315,6 +319,10 @@ html[data-obsidian-prism="${preset.id}"] {
   --op-accent-14: color-mix(in srgb, ${accent} 14%, transparent);
   --op-glass-bg: ${glassBase};
   --op-glass-float-bg: ${glassFloatBg};
+  --op-pill-glass-bg: ${pillGlassBg};
+  --op-pill-glass-hover: ${pillGlassHover};
+  --op-pill-sheen: ${pillSheen};
+  --op-pill-glass-rim: ${pillGlassRim};
   --op-composer-glass-bg: ${composerGlassBg};
   --op-bubble-user-bg: ${bubbleUserBg};
   --op-bubble-asst-bg: ${bubbleAsstBg};
@@ -1068,11 +1076,55 @@ html[data-obsidian-prism][data-op-composer="on"] [data-testid="mode-control"]:ac
   transform: scale(0.97);
 }
 
+html[data-obsidian-prism][data-op-composer="on"] [data-testid^="plugin-composer-pill-"],
 html[data-obsidian-prism][data-op-composer="on"] [data-testid="subagents-track-header"],
 html[data-obsidian-prism][data-op-composer="on"] [data-testid="background-work"],
 html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-diff-stat-pill"],
-html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-parent-agent-pill"] {
-  box-shadow: inset 0 1px 0 var(--op-specular) !important;
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-parent-agent-pill"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="browser-routing-pill"],
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-import-agent-pill"] {
+  background-color: var(--op-pill-glass-bg) !important;
+  background-image: linear-gradient(180deg, var(--op-pill-sheen) 0%, transparent 62%) !important;
+  border-color: var(--op-pill-glass-rim) !important;
+  box-shadow:
+    inset 0 0.5px 0 var(--op-specular-strong),
+    0 10px 26px -12px var(--op-pill-shadow) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"][data-op-glass="on"] [data-testid^="plugin-composer-pill-"],
+html[data-obsidian-prism][data-op-composer="on"][data-op-glass="on"] [data-testid="subagents-track-header"],
+html[data-obsidian-prism][data-op-composer="on"][data-op-glass="on"] [data-testid="background-work"],
+html[data-obsidian-prism][data-op-composer="on"][data-op-glass="on"] [data-testid="composer-diff-stat-pill"],
+html[data-obsidian-prism][data-op-composer="on"][data-op-glass="on"] [data-testid="composer-parent-agent-pill"],
+html[data-obsidian-prism][data-op-composer="on"][data-op-glass="on"] [data-testid="browser-routing-pill"],
+html[data-obsidian-prism][data-op-composer="on"][data-op-glass="on"] [data-testid="composer-import-agent-pill"] {
+  backdrop-filter: blur(24px) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(170%) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid^="plugin-composer-pill-"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="subagents-track-header"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="background-work"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-diff-stat-pill"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-parent-agent-pill"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="browser-routing-pill"]:hover,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-import-agent-pill"]:hover {
+  background-color: var(--op-pill-glass-hover) !important;
+  border-color: var(--op-accent-38) !important;
+  box-shadow:
+    inset 0 0.5px 0 var(--op-specular-strong),
+    0 0 12px -4px var(--op-accent-24),
+    0 10px 26px -12px var(--op-pill-shadow) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid^="plugin-composer-pill-"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="subagents-track-header"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="background-work"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-diff-stat-pill"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-parent-agent-pill"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="browser-routing-pill"]:active,
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="composer-import-agent-pill"]:active {
+  transform: scale(0.97);
 }
 
 html[data-obsidian-prism][data-op-composer="on"] [data-op-stop-circle="1"] {
@@ -1467,6 +1519,13 @@ html[data-obsidian-prism][data-op-ligatures="on"] [data-paseo-markdown-tag="code
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="combined-model-selector"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="agent-thinking-selector"],
   html[data-obsidian-prism][data-op-motion="on"] [data-testid="mode-control"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid^="plugin-composer-pill-"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="subagents-track-header"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="background-work"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="composer-diff-stat-pill"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="composer-parent-agent-pill"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="browser-routing-pill"],
+  html[data-obsidian-prism][data-op-motion="on"] [data-testid="composer-import-agent-pill"],
   html[data-obsidian-prism][data-op-motion="on"] [data-op-nw-row="desktop"] [data-testid="new-workspace-project-picker-trigger"],
   html[data-obsidian-prism][data-op-motion="on"] [data-op-nw-row="desktop"] [data-testid="host-picker-trigger"],
   html[data-obsidian-prism][data-op-motion="on"] [data-op-nw-row="desktop"] [data-testid="workspace-create-isolation-trigger"],
