@@ -165,35 +165,84 @@ function isBrightRedColor(raw: string | null | undefined): boolean {
 function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const { colors, prismSpectrum, specularEdge, barGradient, barGlow, appearance } = preset;
   const isDark = appearance === "dark";
+  const isMidnight = preset.id === "obsidian-midnight";
   const accent = colors.accent ?? colors.foreground;
   const glassBase = colors.raised;
   const shadow = isDark
-    ? "0 16px 40px -12px rgba(0, 0, 0, 0.58), 0 2px 8px -2px rgba(0, 0, 0, 0.38)"
+    ? isMidnight
+      ? "0 16px 40px -12px rgba(5, 8, 22, 0.62), 0 2px 8px -2px rgba(5, 8, 22, 0.42)"
+      : "0 16px 40px -12px rgba(0, 0, 0, 0.58), 0 2px 8px -2px rgba(0, 0, 0, 0.38)"
     : "0 14px 34px -12px rgba(15, 23, 42, 0.16), 0 2px 6px -2px rgba(15, 23, 42, 0.08)";
   const composerShadow = isDark
-    ? "0 10px 28px -10px rgba(0, 0, 0, 0.65), 0 2px 6px -2px rgba(0, 0, 0, 0.42)"
+    ? isMidnight
+      ? "0 10px 28px -10px rgba(5, 8, 22, 0.68), 0 2px 6px -2px rgba(5, 8, 22, 0.46)"
+      : "0 10px 28px -10px rgba(0, 0, 0, 0.65), 0 2px 6px -2px rgba(0, 0, 0, 0.42)"
     : "0 10px 26px -10px rgba(15, 23, 42, 0.14), 0 2px 6px -2px rgba(15, 23, 42, 0.06)";
-  const specularStrong = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.96)";
-  const sheenTop = isDark ? "rgba(255, 255, 255, 0.045)" : "rgba(255, 255, 255, 0.72)";
-  const pillRing = isDark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.11)";
-  const pillShadow = isDark ? "rgba(0, 0, 0, 0.52)" : "rgba(15, 23, 42, 0.12)";
-  const chipBg = isDark ? "rgba(255, 255, 255, 0.045)" : "rgba(15, 23, 42, 0.04)";
-  const chipHover = isDark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.075)";
-  const chipBorder = isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(15, 23, 42, 0.12)";
-  const borderHover = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.22)";
-  const hairline = isDark ? "rgba(218, 228, 255, 0.085)" : "rgba(15, 23, 42, 0.095)";
-  const hairlineSubtle = isDark ? "rgba(218, 228, 255, 0.055)" : "rgba(15, 23, 42, 0.065)";
+  const specularStrong = isDark
+    ? isMidnight
+      ? "rgba(196, 214, 255, 0.19)"
+      : "rgba(255, 255, 255, 0.16)"
+    : "rgba(255, 255, 255, 0.96)";
+  const sheenTop = isDark
+    ? isMidnight
+      ? "rgba(186, 206, 255, 0.055)"
+      : "rgba(255, 255, 255, 0.045)"
+    : "rgba(255, 255, 255, 0.72)";
+  const pillRing = isDark
+    ? isMidnight
+      ? "rgba(186, 206, 255, 0.10)"
+      : "rgba(255, 255, 255, 0.085)"
+    : "rgba(15, 23, 42, 0.11)";
+  const pillShadow = isDark
+    ? isMidnight
+      ? "rgba(5, 8, 22, 0.54)"
+      : "rgba(0, 0, 0, 0.52)"
+    : "rgba(15, 23, 42, 0.12)";
+  const chipBg = isDark
+    ? isMidnight
+      ? "rgba(186, 206, 255, 0.055)"
+      : "rgba(255, 255, 255, 0.045)"
+    : "rgba(15, 23, 42, 0.04)";
+  const chipHover = isDark
+    ? isMidnight
+      ? "rgba(186, 206, 255, 0.10)"
+      : "rgba(255, 255, 255, 0.085)"
+    : "rgba(15, 23, 42, 0.075)";
+  const chipBorder = isDark
+    ? isMidnight
+      ? "rgba(186, 206, 255, 0.11)"
+      : "rgba(255, 255, 255, 0.09)"
+    : "rgba(15, 23, 42, 0.12)";
+  const borderHover = isDark
+    ? isMidnight
+      ? "rgba(186, 206, 255, 0.19)"
+      : "rgba(255, 255, 255, 0.16)"
+    : "rgba(15, 23, 42, 0.22)";
+  const hairline = isDark
+    ? isMidnight
+      ? "rgba(186, 206, 255, 0.095)"
+      : "rgba(218, 228, 255, 0.085)"
+    : "rgba(15, 23, 42, 0.095)";
+  const hairlineSubtle = isDark
+    ? isMidnight
+      ? "rgba(186, 206, 255, 0.06)"
+      : "rgba(218, 228, 255, 0.055)"
+    : "rgba(15, 23, 42, 0.065)";
   const stopBg = isDark
     ? preset.id === "obsidian-warm"
       ? "linear-gradient(180deg, #BA6254, #9E4E42)"
-      : "linear-gradient(180deg, #C0605C, #A44B48)"
+      : isMidnight
+        ? "linear-gradient(180deg, #C45764, #A64350)"
+        : "linear-gradient(180deg, #C0605C, #A44B48)"
     : preset.id === "obsidian-alabaster"
       ? "linear-gradient(180deg, #C25347, #AA4338)"
       : "linear-gradient(180deg, #CF5A55, #B84742)";
   const stopHover = isDark
     ? preset.id === "obsidian-warm"
       ? "linear-gradient(180deg, #C96E60, #AD584B)"
-      : "linear-gradient(180deg, #CE6C68, #B25552)"
+      : isMidnight
+        ? "linear-gradient(180deg, #D26471, #B44D5B)"
+        : "linear-gradient(180deg, #CE6C68, #B25552)"
     : preset.id === "obsidian-alabaster"
       ? "linear-gradient(180deg, #CE5E52, #B64D42)"
       : "linear-gradient(180deg, #DA6560, #C3514C)";
@@ -220,56 +269,72 @@ function buildPresetCssVariables(preset: ObsidianPrismPreset): string {
   const inlineCodeBg = isDark
     ? preset.id === "obsidian-warm"
       ? "rgba(217, 119, 87, 0.13)"
-      : "rgba(102, 157, 246, 0.115)"
+      : isMidnight
+        ? "rgba(82, 136, 238, 0.14)"
+        : "rgba(102, 157, 246, 0.115)"
     : preset.id === "obsidian-alabaster"
       ? "rgba(194, 89, 52, 0.085)"
       : "rgba(37, 99, 235, 0.08)";
   const inlineCodeFg = isDark
     ? preset.id === "obsidian-warm"
       ? "#F3B594"
-      : "#9EC5FF"
+      : isMidnight
+        ? "#A5C8FF"
+        : "#9EC5FF"
     : preset.id === "obsidian-alabaster"
       ? "#A33D1B"
       : "#1D4ED8";
   const inlineCodeBorder = isDark
     ? preset.id === "obsidian-warm"
       ? "rgba(217, 119, 87, 0.26)"
-      : "rgba(102, 157, 246, 0.24)"
+      : isMidnight
+        ? "rgba(82, 136, 238, 0.28)"
+        : "rgba(102, 157, 246, 0.24)"
     : preset.id === "obsidian-alabaster"
       ? "rgba(194, 89, 52, 0.22)"
       : "rgba(37, 99, 235, 0.20)";
   const codeWellBg = isDark
     ? preset.id === "obsidian-warm"
       ? "#0C0B0A"
-      : "#07080C"
+      : isMidnight
+        ? "#0E111B"
+        : "#07080C"
     : preset.id === "obsidian-alabaster"
       ? "#EFEAE0"
       : "#EDF2FA";
   const codeWellWash = isDark
     ? preset.id === "obsidian-warm"
       ? "linear-gradient(135deg, rgba(217, 119, 87, 0.07) 0%, rgba(246, 189, 96, 0.03) 34%, transparent 70%)"
-      : "linear-gradient(135deg, rgba(66, 133, 244, 0.065) 0%, rgba(155, 114, 203, 0.03) 34%, transparent 70%)"
+      : isMidnight
+        ? "linear-gradient(135deg, rgba(82, 136, 238, 0.08) 0%, rgba(124, 106, 230, 0.04) 36%, transparent 72%)"
+        : "linear-gradient(135deg, rgba(66, 133, 244, 0.065) 0%, rgba(155, 114, 203, 0.03) 34%, transparent 70%)"
     : preset.id === "obsidian-alabaster"
       ? "linear-gradient(135deg, rgba(194, 89, 52, 0.05) 0%, rgba(217, 119, 6, 0.025) 38%, transparent 72%)"
       : "linear-gradient(135deg, rgba(37, 99, 235, 0.045) 0%, rgba(124, 58, 237, 0.02) 38%, transparent 72%)";
   const codeWellBorder = isDark
     ? preset.id === "obsidian-warm"
       ? "rgba(240, 196, 166, 0.13)"
-      : "rgba(148, 174, 230, 0.12)"
+      : isMidnight
+        ? "rgba(130, 164, 235, 0.16)"
+        : "rgba(148, 174, 230, 0.12)"
     : preset.id === "obsidian-alabaster"
       ? "rgba(194, 89, 52, 0.15)"
       : "rgba(37, 99, 235, 0.14)";
   const codeWellBorderHover = isDark
     ? preset.id === "obsidian-warm"
       ? "rgba(240, 196, 166, 0.24)"
-      : "rgba(148, 174, 230, 0.22)"
+      : isMidnight
+        ? "rgba(130, 164, 235, 0.28)"
+        : "rgba(148, 174, 230, 0.22)"
     : preset.id === "obsidian-alabaster"
       ? "rgba(194, 89, 52, 0.28)"
       : "rgba(37, 99, 235, 0.26)";
   const codeWellShadow = isDark
     ? preset.id === "obsidian-warm"
       ? "inset 0 2px 12px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 236, 218, 0.05)"
-      : "inset 0 2px 12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(148, 174, 230, 0.06)"
+      : isMidnight
+        ? "inset 0 2px 12px rgba(5, 8, 22, 0.56), inset 0 1px 0 rgba(148, 180, 248, 0.08)"
+        : "inset 0 2px 12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(148, 174, 230, 0.06)"
     : preset.id === "obsidian-alabaster"
       ? "inset 0 1px 5px rgba(28, 24, 20, 0.06)"
       : "inset 0 1px 5px rgba(15, 23, 42, 0.06)";

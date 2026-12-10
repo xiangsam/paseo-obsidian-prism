@@ -8,8 +8,9 @@
 
 ## 功能特性
 
-- **4 套核心配色预设（Desktop / Web / iOS / Android 全平台原生生效）**
+- **5 套核心配色预设（Desktop / Web / iOS / Android 全平台原生生效）**
   - **Obsidian Prism · 黑曜棱镜**（深色）：`#0B0B0E` 背景 · `#09090B` 侧栏 · `#669DF6` 钴蓝主色
+  - **Obsidian Midnight · 午夜棱镜**（深色）：`#141722` 午夜蓝灰背景 · `#10131E` 侧栏 · `#5288EE` 宝石钴蓝主色
   - **Obsidian Warm · 暖曜炭黑**（深色）：`#141413` 背景 · `#10100F` 侧栏 · `#D97757` 暖陶主色
   - **Obsidian Crystal · 晶透浅蓝**（浅色）：`#F4F7FB` 背景 · `#E8EEF6` 侧栏 · `#2563EB` 钴蓝主色
   - **Obsidian Alabaster · 雪花暖白**（浅色）：`#F6F4EE` 背景 · `#EBE6DC` 侧栏 · `#C25934` 暖陶主色

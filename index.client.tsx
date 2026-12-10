@@ -31,9 +31,14 @@ import { OBSIDIAN_PRISM_PRESETS, type ObsidianPrismThemeId } from "./shared/them
 
 const THEME_MESSAGE_KEYS: Record<
   ObsidianPrismThemeId,
-  "themeObsidianPrism" | "themeObsidianWarm" | "themeObsidianCrystal" | "themeObsidianAlabaster"
+  | "themeObsidianPrism"
+  | "themeObsidianMidnight"
+  | "themeObsidianWarm"
+  | "themeObsidianCrystal"
+  | "themeObsidianAlabaster"
 > = {
   "obsidian-prism": "themeObsidianPrism",
+  "obsidian-midnight": "themeObsidianMidnight",
   "obsidian-warm": "themeObsidianWarm",
   "obsidian-crystal": "themeObsidianCrystal",
   "obsidian-alabaster": "themeObsidianAlabaster",

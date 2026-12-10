@@ -2,6 +2,7 @@ import type { PluginThemeColors } from "@getpaseo/plugin";
 
 export type ObsidianPrismThemeId =
   | "obsidian-prism"
+  | "obsidian-midnight"
   | "obsidian-warm"
   | "obsidian-crystal"
   | "obsidian-alabaster";
@@ -17,7 +18,7 @@ export interface ObsidianPrismPreset {
 }
 
 /**
- * Four core palettes ported from Obsidian Prism (https://github.com/RMvdesi/obsidian-prism),
+ * Five core palettes inspired by Obsidian Prism (https://github.com/RMvdesi/obsidian-prism),
  * tuned to satisfy Paseo's WCAG contrast floors across sidebar, surface, and tertiary tokens.
  */
 export const OBSIDIAN_PRISM_PRESETS: readonly ObsidianPrismPreset[] = [
@@ -44,6 +45,30 @@ export const OBSIDIAN_PRISM_PRESETS: readonly ObsidianPrismPreset[] = [
     specularEdge: "rgba(255, 255, 255, 0.11)",
     barGradient: "linear-gradient(180deg, #5CC6FC, #3186FF)",
     barGlow: "0 0 9px rgba(92, 198, 252, 0.65), 0 0 3px rgba(255, 255, 255, 0.35)",
+  },
+  {
+    id: "obsidian-midnight",
+    appearance: "dark",
+    colors: {
+      background: "#141722",
+      foreground: "#EFF2FA",
+      raised: "#1B1F2E",
+      control: "#242A3D",
+      border: "#262C40",
+      accent: "#5288EE",
+      mutedForeground: "#9AA2BC",
+      ring: "#526894",
+      sidebar: "#10131E",
+      sidebarHover: "#1A1E2E",
+      sidebarSelected: "#23293F",
+      surface3: "#303750",
+      surface4: "#414A68",
+      foregroundExtraMuted: "#7E87A3",
+    },
+    prismSpectrum: ["#4A80E8", "#7C6AE6", "#38BDF8", "#60A5FA"],
+    specularEdge: "rgba(186, 206, 255, 0.13)",
+    barGradient: "linear-gradient(180deg, #6EA8FE, #3B6FCF)",
+    barGlow: "0 0 9px rgba(82, 136, 238, 0.65), 0 0 3px rgba(190, 214, 255, 0.35)",
   },
   {
     id: "obsidian-warm",

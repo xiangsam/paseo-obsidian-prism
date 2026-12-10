@@ -30,9 +30,14 @@ import { updatePrismWebEffects } from "./web";
 
 const THEME_NAME_KEYS: Record<
   ObsidianPrismThemeId,
-  "themeObsidianPrism" | "themeObsidianWarm" | "themeObsidianCrystal" | "themeObsidianAlabaster"
+  | "themeObsidianPrism"
+  | "themeObsidianMidnight"
+  | "themeObsidianWarm"
+  | "themeObsidianCrystal"
+  | "themeObsidianAlabaster"
 > = {
   "obsidian-prism": "themeObsidianPrism",
+  "obsidian-midnight": "themeObsidianMidnight",
   "obsidian-warm": "themeObsidianWarm",
   "obsidian-crystal": "themeObsidianCrystal",
   "obsidian-alabaster": "themeObsidianAlabaster",
