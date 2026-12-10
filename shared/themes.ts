@@ -65,7 +65,7 @@ export const OBSIDIAN_PRISM_PRESETS: readonly ObsidianPrismPreset[] = [
       surface4: "#444656",
       foregroundExtraMuted: "#7E8194",
     },
-    prismSpectrum: ["#5A84D8", "#8F74C9", "#D86A60", "#E2B25C"],
+    prismSpectrum: ["#4A80E8", "#7C6AE6", "#38BDF8", "#60A5FA"],
     specularEdge: "rgba(255, 255, 255, 0.11)",
     barGradient: "linear-gradient(180deg, #749CE8, #446EC4)",
     barGlow: "0 0 8px rgba(90, 132, 216, 0.52), 0 0 3px rgba(255, 255, 255, 0.28)",
