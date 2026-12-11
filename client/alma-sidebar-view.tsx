@@ -379,16 +379,29 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
   const iconName = sampleWs?.projectKind === "git" ? "GitBranch" : "Folder";
   const emblemTint = projectEmblemTint(displayName, dark);
 
+  const webHoverProps =
+    Platform.OS === "web"
+      ? ({
+          onPointerEnter: () => setHovered(true),
+          onPointerLeave: () => setHovered(false),
+        } as Record<string, unknown>)
+      : {};
+
   return (
-    <Pressable
-      testID={selected ? "op-alma-card-selected" : undefined}
-      onPress={() => onSelect(group.key)}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
-      style={({ pressed }) => ({
+    <View
+      {...webHoverProps}
+      style={{
         flexBasis: "47%",
         flexGrow: 1,
         maxWidth: "50%",
+        minWidth: 0,
+      }}
+    >
+    <Pressable
+      testID={selected ? "op-alma-card-selected" : undefined}
+      onPress={() => onSelect(group.key)}
+      style={({ pressed }) => ({
+        flex: 1,
         minWidth: 0,
         borderRadius: 8,
         borderWidth: 1,
@@ -455,7 +468,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
               justifyContent: "center",
               backgroundColor: pressed
                 ? withAlpha(theme.colors.accent, 0.24)
-                : withAlpha(theme.colors.foreground, 0.1),
+                : withAlpha(theme.colors.foreground, 0.12),
             })}
           >
             <Icon name="Plus" size={10} color={theme.colors.foreground} />
@@ -541,6 +554,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
         </View>
       </View>
     </Pressable>
+    </View>
   );
 });
 
@@ -571,6 +585,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
     orderBy: ["updatedAt", "desc"],
   });
   const [hovered, setHovered] = useState(false);
+  const [archiveHovered, setArchiveHovered] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -618,12 +633,23 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
 
   const showArchiveAction = Platform.OS === "web" && (hovered || confirmArchive);
 
+  // Track hover on a plain wrapper View via DOM pointerenter/pointerleave instead of
+  // Pressable.onHoverIn/onHoverOut. In react-native-web, Pressable uses contain:true
+  // (react-gui:hover:lock) which fires onHoverOut on the outer row the moment the cursor
+  // enters a nested Pressable (such as the Archive button), causing the button to vanish!
+  const webHoverProps =
+    Platform.OS === "web"
+      ? ({
+          onPointerEnter: () => setHovered(true),
+          onPointerLeave: () => setHovered(false),
+        } as Record<string, unknown>)
+      : {};
+
   return (
+    <View {...webHoverProps}>
     <Pressable
       testID={isActive ? "op-alma-row-active" : undefined}
       onPress={() => onOpen(ws.ref)}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
       style={({ pressed }) => ({
         position: "relative",
         flexDirection: "row",
@@ -713,25 +739,35 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
             e.stopPropagation?.();
             handleArchivePress();
           }}
+          onHoverIn={() => setArchiveHovered(true)}
+          onHoverOut={() => setArchiveHovered(false)}
           hitSlop={4}
           style={({ pressed }) => ({
             flexDirection: "row",
             alignItems: "center",
             gap: 3,
-            paddingHorizontal: confirmArchive ? 5 : 3,
-            paddingVertical: 2,
+            paddingHorizontal: confirmArchive ? 5 : 4,
+            paddingVertical: 3,
             borderRadius: 5,
             backgroundColor: confirmArchive
-              ? withAlpha(theme.colors.statusDanger, 0.16)
+              ? withAlpha(theme.colors.statusDanger, archiveHovered ? 0.24 : 0.16)
               : pressed
-                ? withAlpha(theme.colors.foreground, 0.1)
-                : "transparent",
+                ? withAlpha(theme.colors.foreground, 0.14)
+                : archiveHovered
+                  ? withAlpha(theme.colors.foreground, 0.1)
+                  : "transparent",
           })}
         >
           <Icon
             name="Archive"
-            size={11.5}
-            color={confirmArchive ? theme.colors.statusDanger : theme.colors.foregroundMuted}
+            size={12}
+            color={
+              confirmArchive
+                ? theme.colors.statusDanger
+                : archiveHovered
+                  ? theme.colors.foreground
+                  : theme.colors.foregroundMuted
+            }
           />
           {confirmArchive ? (
             <Text
@@ -824,6 +860,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
         </View>
       ) : null}
     </Pressable>
+    </View>
   );
 });
 
