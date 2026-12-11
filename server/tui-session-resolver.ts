@@ -7,10 +7,11 @@ type PaseoApi = PluginHandlerContext["paseo"];
 type PaseoAgent = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number]["agent"];
 import type { AgentTuiInfo } from "../shared/tui-contracts";
 
-interface PersistedAgentRecord {
+export interface PersistedAgentRecord {
   id?: string;
   provider?: string;
   cwd?: string;
+  workspaceId?: string | null;
   title?: string | null;
   lastStatus?: string;
   lastModeId?: string | null;

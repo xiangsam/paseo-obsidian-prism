@@ -71,6 +71,8 @@ export const syncAgentFromTuiRpc = defineRpc({
   }),
   output: z.object({
     ok: z.boolean(),
+    agentId: z.string().optional(),
+    resynced: z.boolean().optional(),
     error: z.string().optional(),
   }),
 });
@@ -89,6 +91,7 @@ export const returnToChatRpc = defineRpc({
     agentWorkspaceId: z.string().optional(),
     provider: z.string().optional(),
     imported: z.boolean().optional(),
+    resynced: z.boolean().optional(),
     conflict: z.boolean().optional(),
     conflictReason: TuiConflictReasonSchema.optional(),
     error: z.string().optional(),

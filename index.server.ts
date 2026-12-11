@@ -14,7 +14,10 @@ import {
 import { detectRexAvailable, launchTuiSession, resolveHerdrBin } from "./server/tui-launcher";
 import { resolveAgentTuiInfo, resolveSingleAgentTuiInfo } from "./server/tui-session-resolver";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { promoteTerminalSessionToChat } from "./server/tui-terminal-importer";
+import {
+  promoteTerminalSessionToChat,
+  reloadOrResyncAgentFromTui,
+} from "./server/tui-terminal-importer";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -139,15 +142,13 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.handle(syncAgentFromTuiRpc, async ({ agentId }, { paseo }) => {
-    try {
-      await paseo.agents.ref(agentId).reload();
-      return { ok: true };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
+    const res = await reloadOrResyncAgentFromTui({ paseo, agentId });
+    return {
+      ok: res.ok,
+      agentId: res.agentId,
+      resynced: res.resynced,
+      ...(res.error ? { error: res.error } : {}),
+    };
   });
 
   server.handle(returnToChatRpc, async ({ terminalId, agentId, workspaceId, force }, { paseo }) => {
@@ -175,26 +176,24 @@ export default function contribute(server: PluginServerContext) {
     if (resolvedAgentId) {
       try {
         await paseo.terminals.ref(terminalId).kill();
-        await new Promise((r) => setTimeout(r, 150));
+        await new Promise((r) => setTimeout(r, 320));
       } catch {
         // Terminal may already have exited; proceed with reloading the agent session.
       }
-      try {
-        const reloaded = await paseo.agents.ref(resolvedAgentId).reload();
-        const agentWorkspaceId = reloaded?.agent?.workspaceId ?? undefined;
-        return {
-          ok: true,
-          agentId: resolvedAgentId,
-          ...(agentWorkspaceId ? { agentWorkspaceId } : {}),
-          imported: false,
-        };
-      } catch (error) {
-        return {
-          ok: false,
-          agentId: resolvedAgentId,
-          error: error instanceof Error ? error.message : String(error),
-        };
-      }
+      const res = await reloadOrResyncAgentFromTui({
+        paseo,
+        agentId: resolvedAgentId,
+        workspaceId: workspaceId ?? mapped?.workspaceId,
+      });
+      return {
+        ok: res.ok,
+        agentId: res.agentId,
+        ...(res.agentWorkspaceId ? { agentWorkspaceId: res.agentWorkspaceId } : {}),
+        ...(res.provider ? { provider: res.provider } : {}),
+        imported: res.imported,
+        resynced: res.resynced,
+        ...(res.error ? { error: res.error } : {}),
+      };
     }
 
     // Case 2: Terminal was started directly (e.g. user ran claude/pi/codex in terminal)

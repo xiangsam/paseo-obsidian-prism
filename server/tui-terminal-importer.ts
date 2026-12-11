@@ -5,7 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { resolveAgentTuiInfo } from "./tui-session-resolver";
+import {
+  extractProviderFamily,
+  readPersistedAgentRecord,
+  resolveAgentTuiInfo,
+} from "./tui-session-resolver";
 
 const execFileAsync = promisify(execFile);
 
@@ -468,8 +472,469 @@ async function resolveLocalDaemonWsTarget(): Promise<{ url: string; token: strin
  * Returns `null` when local WS transport/auth is unavailable so callers can fall back to CLI.
  * Throws `DaemonSemanticImportError` when the daemon explicitly rejects the import request.
  */
+async function sendLocalDaemonSessionRequest<T>(input: {
+  clientIdPrefix: string;
+  timeoutMs?: number;
+  buildMessage: (requestId: string) => Record<string, unknown>;
+  matchResponse: (
+    msg: Record<string, unknown>,
+    payload: Record<string, unknown> | null,
+    requestId: string,
+  ) => { done: true; value: T } | { done: true; error: Error } | null;
+}): Promise<T | null> {
+  const target = await resolveLocalDaemonWsTarget();
+  if (!target) return null;
+
+  const requestId = `req_${randomUUID()}`;
+  const clientId = `${input.clientIdPrefix}-${randomUUID().slice(0, 8)}`;
+
+  return await new Promise<T | null>((resolve, reject) => {
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(target.url);
+    } catch {
+      resolve(null);
+      return;
+    }
+
+    let settled = false;
+    let sentRequest = false;
+    const finish = (err: Error | null, val: T | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {
+        // Ignore close errors
+      }
+      if (err) reject(err);
+      else resolve(val);
+    };
+
+    const timer = setTimeout(() => {
+      if (sentRequest) {
+        finish(new DaemonSemanticImportError("Timed out waiting for local daemon response."), null);
+      } else {
+        finish(null, null);
+      }
+    }, input.timeoutMs ?? 25_000);
+
+    ws.addEventListener("open", () => {
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "hello",
+            clientId,
+            clientType: "cli",
+            protocolVersion: 1,
+            ...(target.token ? { auth: { kind: "localCredential", token: target.token } } : {}),
+          }),
+        );
+      } catch {
+        finish(null, null);
+      }
+    });
+
+    ws.addEventListener("message", (ev) => {
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(String(ev.data)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (data.type === "hello.rejected") {
+        finish(null, null);
+        return;
+      }
+
+      if (data.type !== "session" || !data.message || typeof data.message !== "object") {
+        return;
+      }
+
+      const msg = data.message as Record<string, unknown>;
+      const payload =
+        msg.payload && typeof msg.payload === "object"
+          ? (msg.payload as Record<string, unknown>)
+          : null;
+
+      if (!sentRequest && msg.type === "status" && payload?.status === "server_info") {
+        sentRequest = true;
+        try {
+          ws.send(
+            JSON.stringify({
+              type: "session",
+              message: input.buildMessage(requestId),
+            }),
+          );
+        } catch {
+          finish(null, null);
+        }
+        return;
+      }
+
+      if (
+        msg.type === "rpc_error" &&
+        (msg.requestId === requestId || payload?.requestId === requestId)
+      ) {
+        const errMsg =
+          typeof msg.error === "string"
+            ? msg.error
+            : typeof payload?.error === "string"
+              ? payload.error
+              : typeof msg.message === "string"
+                ? msg.message
+                : "Daemon RPC error.";
+        finish(new DaemonSemanticImportError(errMsg), null);
+        return;
+      }
+
+      const matched = input.matchResponse(msg, payload, requestId);
+      if (matched) {
+        if ("error" in matched) finish(matched.error, null);
+        else finish(null, matched.value);
+      }
+    });
+
+    ws.addEventListener("error", () => finish(null, null));
+    ws.addEventListener("close", () => finish(null, null));
+  });
+}
+
+async function refreshAgentViaLocalDaemonWs(
+  agentId: string,
+): Promise<{ historyDiverged: boolean; timelineSize?: number } | null> {
+  return await sendLocalDaemonSessionRequest({
+    clientIdPrefix: "plugin-tui-refresh",
+    buildMessage: (requestId) => ({
+      type: "refresh_agent_request",
+      agentId,
+      requestId,
+    }),
+    matchResponse: (msg, payload, requestId) => {
+      if (
+        msg.type === "status" &&
+        payload?.requestId === requestId &&
+        payload.status === "agent_refreshed"
+      ) {
+        return {
+          done: true,
+          value: {
+            historyDiverged: payload.historyDiverged === true,
+            ...(typeof payload.timelineSize === "number"
+              ? { timelineSize: payload.timelineSize }
+              : {}),
+          },
+        };
+      }
+      return null;
+    },
+  });
+}
+
+async function deleteAgentViaLocalDaemonWs(agentId: string): Promise<boolean> {
+  try {
+    const res = await sendLocalDaemonSessionRequest<boolean>({
+      clientIdPrefix: "plugin-tui-resync-del",
+      buildMessage: (requestId) => ({
+        type: "delete_agent_request",
+        agentId,
+        requestId,
+      }),
+      matchResponse: (msg, payload, requestId) => {
+        if (
+          msg.type === "agent_deleted" &&
+          (payload?.requestId === requestId || msg.requestId === requestId)
+        ) {
+          return { done: true, value: true };
+        }
+        return null;
+      },
+    });
+    return res === true;
+  } catch {
+    return false;
+  }
+}
+
+async function providerSessionExistsOnDisk(input: {
+  providerFamily: string;
+  sessionId: string;
+  nativeHandle?: string | null;
+}): Promise<boolean> {
+  const { providerFamily, sessionId, nativeHandle } = input;
+  if (providerFamily === "claude") {
+    const configDir = process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".claude");
+    const projectsDir = path.join(configDir, "projects");
+    try {
+      const dirs = await readdir(projectsDir, { withFileTypes: true });
+      for (const dir of dirs) {
+        if (!dir.isDirectory()) continue;
+        const candidate = path.join(projectsDir, dir.name, `${sessionId}.jsonl`);
+        const st = await stat(candidate).catch(() => null);
+        if (st && st.size > 0) return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  if (providerFamily === "pi" || providerFamily === "omp") {
+    if (nativeHandle) {
+      const st = await stat(nativeHandle).catch(() => null);
+      if (st && st.size > 0) return true;
+    }
+    const sessionsDir = path.join(os.homedir(), ".pi", "agent", "sessions");
+    try {
+      const dirs = await readdir(sessionsDir, { withFileTypes: true });
+      for (const dir of dirs) {
+        if (!dir.isDirectory()) continue;
+        const files = await readdir(path.join(sessionsDir, dir.name)).catch(() => []);
+        if (files.some((f) => f.includes(sessionId) && f.endsWith(".jsonl"))) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  if (providerFamily === "codex") {
+    const codexHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex");
+    const sessionsDir = path.join(codexHome, "sessions");
+    const scanDir = async (dir: string, depth: number): Promise<boolean> => {
+      if (depth > 4) return false;
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isFile() && entry.name.includes(sessionId) && entry.name.endsWith(".jsonl")) {
+          return true;
+        }
+        if (entry.isDirectory() && (await scanDir(full, depth + 1))) {
+          return true;
+        }
+      }
+      return false;
+    };
+    return await scanDir(sessionsDir, 0);
+  }
+
+  if (providerFamily === "opencode") {
+    return sessionId.trim().length > 0;
+  }
+
+  return false;
+}
+
+/**
+ * Reload a Paseo agent after returning from TUI.
+ *
+ * Paseo's `refresh_agent_request` strictly requires the provider's historical prompts
+ * to prefix-match Paseo's stored prompt IDs. When the session previously went through
+ * a Paseo Rewind (which forks Claude sessions with newly minted UUIDs), an interrupted
+ * steer, or a TUI `/compact` / `/rewind`, Paseo responds with `historyDiverged: true`
+ * and silently refuses to append ANY new TUI turns into Chat.
+ *
+ * When `historyDiverged` is detected and the provider's transcript is verified intact on
+ * disk, we safely clear ONLY Paseo's stale timeline cache wrapper (`delete_agent_request`,
+ * which never touches provider session files) and immediately re-import the exact same
+ * provider session into the exact same workspace so Chat and TUI stay 100% in sync.
+ */
+export async function reloadOrResyncAgentFromTui(input: {
+  paseo: PaseoApi;
+  agentId: string;
+  workspaceId?: string;
+}): Promise<{
+  ok: boolean;
+  agentId: string;
+  agentWorkspaceId?: string;
+  provider?: string;
+  imported: boolean;
+  resynced: boolean;
+  error?: string;
+}> {
+  const { paseo, agentId, workspaceId } = input;
+  const persistedBefore = await readPersistedAgentRecord(agentId).catch(() => null);
+
+  let refreshResult: { historyDiverged: boolean; timelineSize?: number } | null = null;
+  try {
+    refreshResult = await refreshAgentViaLocalDaemonWs(agentId);
+  } catch {
+    refreshResult = null;
+  }
+
+  if (!refreshResult) {
+    try {
+      const reloaded = await paseo.agents.ref(agentId).reload();
+      return {
+        ok: true,
+        agentId,
+        agentWorkspaceId:
+          reloaded?.agent?.workspaceId ?? persistedBefore?.workspaceId ?? workspaceId,
+        imported: false,
+        resynced: false,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        agentId,
+        imported: false,
+        resynced: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  if (!refreshResult.historyDiverged) {
+    const refreshed = await paseo.agents.ref(agentId).refresh().catch(() => null);
+    return {
+      ok: true,
+      agentId,
+      agentWorkspaceId:
+        refreshed?.agent?.workspaceId ?? persistedBefore?.workspaceId ?? workspaceId,
+      imported: false,
+      resynced: false,
+    };
+  }
+
+  // History diverged: Paseo refused to sync new TUI turns into the old SQLite timeline.
+  // Re-import the exact provider session into the exact workspace so Chat reflects the full TUI transcript.
+  const persisted = (await readPersistedAgentRecord(agentId).catch(() => null)) ?? persistedBefore;
+  const rawProvider =
+    persisted?.persistence?.provider ??
+    persisted?.runtimeInfo?.provider ??
+    persisted?.provider ??
+    null;
+  const providerFamily = extractProviderFamily(rawProvider);
+  const providerId = persisted?.provider ?? rawProvider ?? providerFamily;
+  const sessionId =
+    persisted?.persistence?.sessionId ??
+    persisted?.runtimeInfo?.sessionId ??
+    null;
+  const nativeHandle = persisted?.persistence?.nativeHandle ?? null;
+  const cwd = persisted?.cwd ?? null;
+  const targetWorkspaceId = persisted?.workspaceId ?? workspaceId;
+
+  const canResync =
+    Boolean(sessionId) &&
+    Boolean(cwd) &&
+    (providerFamily === "claude" ||
+      providerFamily === "codex" ||
+      providerFamily === "pi" ||
+      providerFamily === "omp" ||
+      providerFamily === "opencode");
+
+  if (canResync && sessionId && cwd) {
+    const existsOnDisk = await providerSessionExistsOnDisk({
+      providerFamily,
+      sessionId,
+      nativeHandle,
+    });
+    if (existsOnDisk) {
+      const handleId =
+        providerFamily === "pi" || providerFamily === "omp"
+          ? nativeHandle || sessionId
+          : sessionId;
+      const deleted = await deleteAgentViaLocalDaemonWs(agentId);
+      if (deleted) {
+        await sleep(120);
+        try {
+          const imported = await importSessionViaLocalDaemonWs({
+            provider: providerId,
+            sessionId: handleId,
+            cwd,
+            workspaceId: targetWorkspaceId ?? undefined,
+          });
+          if (imported?.agentId) {
+            // Preserve Paseo permission mode (e.g. bypassPermissions) and fall back to prior
+            // model/thinking only if the freshly imported session did not resolve them.
+            const importedSnap = await paseo.agents
+              .ref(imported.agentId)
+              .refresh()
+              .catch(() => null);
+            const importedAgent = importedSnap?.agent as
+              | { model?: string | null; thinkingOptionId?: string | null; currentModeId?: string | null }
+              | undefined;
+            const prevModeId =
+              persisted?.config?.modeId ??
+              persisted?.runtimeInfo?.modeId ??
+              persisted?.lastModeId ??
+              persisted?.persistence?.metadata?.modeId ??
+              null;
+            const prevModel =
+              persisted?.config?.model ??
+              persisted?.runtimeInfo?.model ??
+              persisted?.persistence?.metadata?.model ??
+              null;
+            const prevThinking =
+              persisted?.config?.thinkingOptionId ??
+              persisted?.persistence?.metadata?.thinkingOptionId ??
+              null;
+            const patch: Record<string, unknown> = {};
+            if (prevModeId && importedAgent?.currentModeId !== prevModeId) {
+              patch.modeId = prevModeId;
+            }
+            if (prevModel && !importedAgent?.model) {
+              patch.model = prevModel;
+            }
+            if (prevThinking && !importedAgent?.thinkingOptionId) {
+              patch.thinkingOptionId = prevThinking;
+            }
+            if (Object.keys(patch).length > 0) {
+              await paseo.agents.ref(imported.agentId).setOptions(patch).catch(() => undefined);
+            }
+
+            return {
+              ok: true,
+              agentId: imported.agentId,
+              agentWorkspaceId: imported.workspaceId ?? targetWorkspaceId ?? undefined,
+              provider: providerFamily,
+              imported: true,
+              resynced: true,
+            };
+          }
+        } catch {
+          try {
+            const paseoBin = await resolvePaseoCliBin();
+            const { stdout } = await execFileAsync(
+              paseoBin,
+              ["agent", "import", handleId, "--provider", providerId, "--cwd", cwd, "--json"],
+              { timeout: 25_000, maxBuffer: 2 * 1024 * 1024 },
+            );
+            const importedId = parseImportedAgentId(stdout);
+            if (importedId) {
+              return {
+                ok: true,
+                agentId: importedId,
+                agentWorkspaceId: targetWorkspaceId ?? undefined,
+                provider: providerFamily,
+                imported: true,
+                resynced: true,
+              };
+            }
+          } catch {
+            // Fall through
+          }
+        }
+      }
+    }
+  }
+
+  const refreshed = await paseo.agents.ref(agentId).refresh().catch(() => null);
+  return {
+    ok: true,
+    agentId,
+    agentWorkspaceId: refreshed?.agent?.workspaceId ?? targetWorkspaceId ?? undefined,
+    imported: false,
+    resynced: false,
+  };
+}
+
 async function importSessionViaLocalDaemonWs(input: {
-  provider: SupportedCliProvider;
+  provider: string;
   sessionId: string;
   cwd: string;
   workspaceId?: string;
@@ -690,14 +1155,19 @@ export async function promoteTerminalSessionToChat(input: {
   const existingMatch = await findBoundAgent(activeBefore.entries, workspaceId);
   if (existingMatch) {
     await termRef.kill().catch(() => undefined);
-    await sleep(250);
-    await paseo.agents.ref(existingMatch.id).reload().catch(() => undefined);
-    return {
-      ok: true,
+    await sleep(320);
+    const synced = await reloadOrResyncAgentFromTui({
+      paseo,
       agentId: existingMatch.id,
-      ...(existingMatch.workspaceId ? { agentWorkspaceId: existingMatch.workspaceId } : {}),
+      workspaceId: existingMatch.workspaceId ?? workspaceId,
+    });
+    return {
+      ok: synced.ok,
+      agentId: synced.agentId,
+      ...(synced.agentWorkspaceId ? { agentWorkspaceId: synced.agentWorkspaceId } : {}),
       provider: detected.provider,
-      imported: false,
+      imported: synced.imported,
+      ...(synced.error ? { error: synced.error } : {}),
     };
   }
 
@@ -797,13 +1267,18 @@ export async function promoteTerminalSessionToChat(input: {
       const allAfter = await paseo.agents.list({ scope: "active" }).catch(() => ({ entries: [] }));
       const recovered = await findBoundAgent(allAfter.entries, workspaceId);
       if (recovered) {
-        await paseo.agents.ref(recovered.id).reload().catch(() => undefined);
-        return {
-          ok: true,
+        const synced = await reloadOrResyncAgentFromTui({
+          paseo,
           agentId: recovered.id,
-          ...(recovered.workspaceId ? { agentWorkspaceId: recovered.workspaceId } : {}),
+          workspaceId: recovered.workspaceId ?? workspaceId,
+        });
+        return {
+          ok: synced.ok,
+          agentId: synced.agentId,
+          ...(synced.agentWorkspaceId ? { agentWorkspaceId: synced.agentWorkspaceId } : {}),
           provider: detected.provider,
-          imported: false,
+          imported: synced.imported,
+          ...(synced.error ? { error: synced.error } : {}),
         };
       }
     }
