@@ -13,15 +13,27 @@ interface PersistedAgentRecord {
   cwd?: string;
   title?: string | null;
   lastStatus?: string;
+  lastModeId?: string | null;
+  config?: {
+    modeId?: string | null;
+    model?: string | null;
+    thinkingOptionId?: string | null;
+  } | null;
   runtimeInfo?: {
     provider?: string;
     sessionId?: string | null;
     model?: string | null;
+    modeId?: string | null;
   } | null;
   persistence?: {
     provider?: string;
     sessionId?: string | null;
     nativeHandle?: string | null;
+    metadata?: {
+      modeId?: string | null;
+      model?: string | null;
+      thinkingOptionId?: string | null;
+    } | null;
   } | null;
 }
 
@@ -104,12 +116,25 @@ interface TuiCommandSpec {
   unsupportedReason: string | null;
 }
 
+const CLAUDE_VALID_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const CLAUDE_VALID_PERMISSION_MODES = new Set([
+  "acceptEdits",
+  "auto",
+  "bypassPermissions",
+  "manual",
+  "dontAsk",
+  "plan",
+]);
+
 export function buildTuiResumeCommand(input: {
   providerFamily: string;
   sessionId: string | null;
   nativeHandle: string | null;
+  model?: string | null;
+  thinkingOptionId?: string | null;
+  modeId?: string | null;
 }): TuiCommandSpec {
-  const { providerFamily, sessionId, nativeHandle } = input;
+  const { providerFamily, sessionId, nativeHandle, model, thinkingOptionId, modeId } = input;
 
   if (providerFamily === "pi") {
     const target = nativeHandle || sessionId;
@@ -185,7 +210,21 @@ export function buildTuiResumeCommand(input: {
         unsupportedReason: "no-session-id",
       };
     }
+    // Claude CLI `--resume` falls back to global `~/.claude/settings.json` default model/effort
+    // unless explicitly passed on the CLI, so forward Paseo's exact model, effort & permission mode.
     const args = ["--resume", target];
+    const cleanModel = model?.trim();
+    if (cleanModel) {
+      args.push("--model", cleanModel);
+    }
+    const cleanEffort = thinkingOptionId?.trim().toLowerCase();
+    if (cleanEffort && CLAUDE_VALID_EFFORT_LEVELS.has(cleanEffort)) {
+      args.push("--effort", cleanEffort);
+    }
+    const cleanMode = modeId?.trim();
+    if (cleanMode && CLAUDE_VALID_PERMISSION_MODES.has(cleanMode)) {
+      args.push("--permission-mode", cleanMode);
+    }
     return {
       supported: true,
       command: "claude",
@@ -245,7 +284,32 @@ export async function resolveAgentTuiInfo(
     null;
 
   const nativeHandle = persisted?.persistence?.nativeHandle ?? null;
-  const spec = buildTuiResumeCommand({ providerFamily, sessionId, nativeHandle });
+  const resolvedModel =
+    agent.model ??
+    persisted?.config?.model ??
+    persisted?.runtimeInfo?.model ??
+    persisted?.persistence?.metadata?.model ??
+    null;
+  const resolvedThinking =
+    (agent as { thinkingOptionId?: string | null }).thinkingOptionId ??
+    persisted?.config?.thinkingOptionId ??
+    persisted?.persistence?.metadata?.thinkingOptionId ??
+    null;
+  const resolvedModeId =
+    (agent as { currentModeId?: string | null }).currentModeId ??
+    persisted?.config?.modeId ??
+    persisted?.runtimeInfo?.modeId ??
+    persisted?.lastModeId ??
+    persisted?.persistence?.metadata?.modeId ??
+    null;
+  const spec = buildTuiResumeCommand({
+    providerFamily,
+    sessionId,
+    nativeHandle,
+    model: resolvedModel,
+    thinkingOptionId: resolvedThinking,
+    modeId: resolvedModeId,
+  });
 
   const resolvedTitle =
     (titleFallback && titleFallback.trim()) ||
@@ -257,7 +321,7 @@ export async function resolveAgentTuiInfo(
     title: resolvedTitle,
     provider: agent.provider,
     providerFamily,
-    model: agent.model ?? persisted?.runtimeInfo?.model ?? null,
+    model: resolvedModel,
     status: agent.status,
     cwd: persisted?.cwd ?? agent.cwd,
     sessionId,
