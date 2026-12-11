@@ -82,6 +82,16 @@ export default function contribute(client: PluginClientContext) {
       query: { itemType: "reasoning" },
       transform({ item, phase }) {
         if (!isCompactThinkingEnabled()) return undefined;
+        // When `paseo-translate` is active, keep Obsidian Prism's iconic single-line
+        // flapping butterfly during live streaming, and yield completed thinking blocks
+        // so `paseo-translate` renders its format-preserving Translate button seamlessly.
+        const translateClaimsCompleted =
+          phase === "complete" &&
+          Number(
+            (globalThis as Record<string, unknown>)
+              .__paseoTranslateCompletedReasoningRefCount ?? 0,
+          ) > 0;
+        if (translateClaimsCompleted) return undefined;
         const cached = reasoningCache.get(item);
         if (cached && cached.phase === phase && cached.text === item.text) {
           return cached.result;
