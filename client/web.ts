@@ -1635,8 +1635,15 @@ interface WebEffectsController {
   composerButtonCache: WeakMap<MinimalElement, { sig: string; circle: MinimalElement | null }>;
   pendingChromeRoots: Set<MinimalElement>;
   pendingSeamQueue: MinimalElement[];
-  pendingComposerOnly: boolean;
+  /** Composer subtree mutated since the last chrome batch. */
+  pendingComposerScan: boolean;
   pendingHeaderScan: boolean;
+  /** pendingChromeRoots overflowed; next batch must do one full pass. */
+  pendingFullScan: boolean;
+  /** Last seen new-workspace ref picker row (avoids per-batch document.querySelector). */
+  newWorkspaceRow: MinimalElement | null;
+  /** Composer roots discovered so far; disconnected entries are pruned on each composer pass. */
+  knownComposerRoots: Set<MinimalElement>;
   onFocusIn: ((event: MinimalFocusEvent) => void) | null;
   onFocusOut: ((event: MinimalFocusEvent) => void) | null;
   onVisibilityChange: ((event: MinimalFocusEvent) => void) | null;
@@ -1673,8 +1680,11 @@ function createController(initial: ObsidianPrismEffectsSettings): WebEffectsCont
     composerButtonCache: new WeakMap<MinimalElement, { sig: string; circle: MinimalElement | null }>(),
     pendingChromeRoots: new Set<MinimalElement>(),
     pendingSeamQueue: [],
-    pendingComposerOnly: false,
+    pendingComposerScan: false,
     pendingHeaderScan: false,
+    pendingFullScan: false,
+    newWorkspaceRow: null,
+    knownComposerRoots: new Set<MinimalElement>(),
     onFocusIn: null,
     onFocusOut: null,
     onVisibilityChange: null,
@@ -1700,6 +1710,14 @@ function findComposerCardFromTextarea(el: MinimalElement | null): MinimalElement
     }
   }
   return root;
+}
+
+function isFreeTextEntryTarget(target: unknown): boolean {
+  const el = target as (MinimalElement & { isContentEditable?: boolean }) | null;
+  if (!el || typeof el.getAttribute !== "function") return false;
+  if (el.tagName?.toUpperCase() === "TEXTAREA") return true;
+  if (el.isContentEditable === true) return true;
+  return el.getAttribute("data-composer-input") !== null;
 }
 
 function findComposerCardFromTarget(target: unknown): MinimalElement | null {
@@ -1990,7 +2008,11 @@ function setFocusedComposerCard(ctrl: WebEffectsController, next: MinimalElement
   ctrl.focusedComposerCard?.setAttribute?.("data-op-composer-focused", "1");
 }
 
-function tagComposerElementsOnly(ctrl: WebEffectsController): void {
+/**
+ * @param useKnownRoots Incremental batches reuse composer roots already discovered (from full
+ *   passes, observer records and newly mounted subtrees) instead of a full-document query.
+ */
+function tagComposerElementsOnly(ctrl: WebEffectsController, useKnownRoots = false): void {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
 
   if (ctrl.focusedComposerCard && ctrl.focusedComposerCard.isConnected === false) {
@@ -1998,7 +2020,20 @@ function tagComposerElementsOnly(ctrl: WebEffectsController): void {
   }
 
   // Scope queries strictly within each composer root (never scan all document buttons)
-  const composerRoots = document.querySelectorAll('[data-testid="message-input-root"]');
+  let composerRoots: ArrayLike<MinimalElement>;
+  if (useKnownRoots) {
+    for (const known of Array.from(ctrl.knownComposerRoots)) {
+      if (known.isConnected === false) ctrl.knownComposerRoots.delete(known);
+    }
+    composerRoots = Array.from(ctrl.knownComposerRoots);
+  } else {
+    composerRoots = document.querySelectorAll('[data-testid="message-input-root"]');
+    ctrl.knownComposerRoots.clear();
+    for (let r = 0; r < composerRoots.length; r++) {
+      const root = composerRoots[r];
+      if (root) ctrl.knownComposerRoots.add(root);
+    }
+  }
   const seenStopCircles = new Set<MinimalElement>();
   const seenStopGlyphs = new Set<MinimalElement>();
 
@@ -2100,20 +2135,50 @@ function tagProjectMonogramInSlot(slot: MinimalElement | null | undefined): void
   }
 }
 
-function tagProjectMonograms(): void {
+const PROJECT_SLOT_SELECTOR =
+  '[data-testid="project-icon-only"], [data-testid^="project-status-indicator-"]';
+
+/**
+ * Without `scopeRoots`, walks the whole document (initial / preset-change pass).
+ * With `scopeRoots` (incremental MutationObserver batches), only inspects slots that are, contain,
+ * or enclose the newly mounted subtrees, so streaming long timelines never trigger a full-DOM
+ * attribute-prefix scan.
+ */
+function tagProjectMonograms(scopeRoots?: readonly MinimalElement[]): void {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
-  const slots = document.querySelectorAll(
-    '[data-testid="project-icon-only"], [data-testid^="project-status-indicator-"]',
-  );
-  for (let i = 0; i < slots.length; i++) {
-    tagProjectMonogramInSlot(slots[i]);
+  if (!scopeRoots) {
+    const slots = document.querySelectorAll(PROJECT_SLOT_SELECTOR);
+    for (let i = 0; i < slots.length; i++) {
+      tagProjectMonogramInSlot(slots[i]);
+    }
+    return;
+  }
+  for (const root of scopeRoots) {
+    const enclosing = root.closest?.(PROJECT_SLOT_SELECTOR);
+    if (enclosing) {
+      tagProjectMonogramInSlot(enclosing);
+      continue;
+    }
+    const slots = root.querySelectorAll?.(PROJECT_SLOT_SELECTOR);
+    if (!slots) continue;
+    for (let i = 0; i < slots.length; i++) {
+      tagProjectMonogramInSlot(slots[i]);
+    }
   }
 }
 
-function tagNewWorkspaceStage(): void {
+function tagNewWorkspaceStage(ctrl: WebEffectsController): void {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
   const row = document.querySelector('[data-testid="new-workspace-ref-picker-row"]');
-  if (!row || row.isConnected === false) return;
+  ctrl.newWorkspaceRow = row && row.isConnected !== false ? row : null;
+  if (ctrl.newWorkspaceRow) {
+    tagNewWorkspaceStageForRow(ctrl.newWorkspaceRow);
+  }
+}
+
+function tagNewWorkspaceStageForRow(row: MinimalElement): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+  if (row.isConnected === false) return;
 
   // Desktop NewWorkspaceLayout renders a sibling title container directly above the picker row;
   // compact mode renders an empty spacer view instead.
@@ -2175,6 +2240,24 @@ function tagNewWorkspaceStage(): void {
   }
 }
 
+function collectComposerRootsInSubtrees(
+  ctrl: WebEffectsController,
+  roots: readonly MinimalElement[],
+): void {
+  for (const root of roots) {
+    if (root.getAttribute?.("data-testid") === "message-input-root") {
+      ctrl.knownComposerRoots.add(root);
+      continue;
+    }
+    const found = root.querySelectorAll?.('[data-testid="message-input-root"]');
+    if (!found) continue;
+    for (let i = 0; i < found.length; i++) {
+      const el = found[i];
+      if (el) ctrl.knownComposerRoots.add(el);
+    }
+  }
+}
+
 function tagChromeElements(
   ctrl: WebEffectsController,
   incrementalRoots?: readonly MinimalElement[],
@@ -2182,9 +2265,25 @@ function tagChromeElements(
 ): void {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
 
-  tagComposerElementsOnly(ctrl);
-  tagProjectMonograms();
-  tagNewWorkspaceStage();
+  if (!incrementalRoots || incrementalRoots.length === 0) {
+    tagComposerElementsOnly(ctrl);
+    tagProjectMonograms();
+    tagNewWorkspaceStage(ctrl);
+  } else {
+    // Incremental batch: avoid three full-document scans per mutation batch. Composer roots are
+    // tracked incrementally, monograms are scoped to the new subtrees, and new-workspace rows are
+    // detected synchronously in the observer callback (then cached on the controller).
+    collectComposerRootsInSubtrees(ctrl, incrementalRoots);
+    tagComposerElementsOnly(ctrl, true);
+    tagProjectMonograms(incrementalRoots);
+    if (ctrl.newWorkspaceRow) {
+      if (ctrl.newWorkspaceRow.isConnected === false) {
+        ctrl.newWorkspaceRow = null;
+      } else {
+        tagNewWorkspaceStageForRow(ctrl.newWorkspaceRow);
+      }
+    }
+  }
 
   if (includeHeaders) {
     tagTopWorkspaceHeaders(ctrl);
@@ -2248,6 +2347,7 @@ function scheduleTagChromeElements(
             skippedAncestor.getAttribute?.("data-testid") === "message-input-root"
               ? "composer"
               : "skip";
+          if (state === "composer") ctrl.knownComposerRoots.add(skippedAncestor);
         } else {
           state = "chrome";
         }
@@ -2263,12 +2363,23 @@ function scheduleTagChromeElements(
       if (rec.addedNodes && rec.addedNodes.length > 0) {
         for (let i = 0; i < rec.addedNodes.length; i++) {
           const added = rec.addedNodes[i];
-          if (!added || added.isConnected === false || added.tagName?.toUpperCase() !== "DIV") {
+          if (!added || added.isConnected === false) continue;
+          const addedTag = added.tagName?.toUpperCase();
+          if (addedTag !== "DIV") {
+            // A custom project logo (<img>/<svg>) swapped into an existing icon slot: re-evaluate
+            // just that slot (incremental batches no longer rescan every slot in the document).
+            if (addedTag === "IMG" || addedTag === "SVG") {
+              const slot = target.closest(PROJECT_SLOT_SELECTOR);
+              if (slot) tagProjectMonogramInSlot(slot);
+            }
             continue;
           }
           const addedTestId = added.getAttribute?.("data-testid") ?? "";
           if (addedTestId && SEAM_SKIP_TESTIDS.has(addedTestId)) {
-            if (addedTestId === "message-input-root") sawComposer = true;
+            if (addedTestId === "message-input-root") {
+              sawComposer = true;
+              ctrl.knownComposerRoots.add(added);
+            }
             continue;
           }
           // Tag newly mounted project icon slots synchronously (pre-paint) to prevent 1-frame flash.
@@ -2282,10 +2393,12 @@ function scheduleTagChromeElements(
             addedTestId === "new-workspace-ref-picker-row" ||
             added.querySelector?.('[data-testid="new-workspace-ref-picker-row"]')
           ) {
-            tagNewWorkspaceStage();
+            tagNewWorkspaceStage(ctrl);
           }
           if (ctrl.pendingChromeRoots.size < 256) {
             ctrl.pendingChromeRoots.add(added);
+          } else {
+            ctrl.pendingFullScan = true;
           }
           if (!ctrl.pendingHeaderScan && maybeContainsWorkspaceChrome(added)) {
             ctrl.pendingHeaderScan = true;
@@ -2296,8 +2409,8 @@ function scheduleTagChromeElements(
     }
 
     if (!sawChrome && !sawComposer) return;
-    if (!sawChrome && sawComposer) {
-      ctrl.pendingComposerOnly = true;
+    if (sawComposer) {
+      ctrl.pendingComposerScan = true;
     }
   }
 
@@ -2305,19 +2418,24 @@ function scheduleTagChromeElements(
   ctrl.chromeTagTimer = setTimeout(() => {
     ctrl.chromeTagTimer = null;
     const roots = Array.from(ctrl.pendingChromeRoots).filter((el) => el.isConnected !== false);
-    const composerOnly = ctrl.pendingComposerOnly && roots.length === 0;
+    const composerChanged = ctrl.pendingComposerScan;
     const includeHeaders = ctrl.pendingHeaderScan;
+    const fullScan = ctrl.pendingFullScan;
     ctrl.pendingChromeRoots.clear();
-    ctrl.pendingComposerOnly = false;
+    ctrl.pendingComposerScan = false;
     ctrl.pendingHeaderScan = false;
+    ctrl.pendingFullScan = false;
 
-    if (composerOnly) {
-      tagComposerElementsOnly(ctrl);
+    if (fullScan) {
+      // Root cap overflowed (e.g. whole workspace pane remount): one bounded full pass.
+      tagChromeElements(ctrl, undefined, true);
     } else if (roots.length > 0) {
       tagChromeElements(ctrl, roots, includeHeaders);
-    } else {
-      tagChromeElements(ctrl, undefined, true);
+    } else if (composerChanged) {
+      tagComposerElementsOnly(ctrl, ctrl.knownComposerRoots.size > 0);
     }
+    // Otherwise every newly mounted chrome subtree was already unmounted (transient streaming /
+    // tooltip / virtualized-row churn): nothing left to tag, so skip the former full-document rescan.
   }, 140);
 }
 
@@ -2467,6 +2585,10 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
   if (!ctrl) {
     ctrl = createController(initial);
   }
+  // Hot-reload: a controller created by an older plugin build (kept alive by another host)
+  // may predate newer fields.
+  if (!ctrl.knownComposerRoots) ctrl.knownComposerRoots = new Set<MinimalElement>();
+  if (ctrl.newWorkspaceRow === undefined) ctrl.newWorkspaceRow = null;
   ctrl.settings = { ...initial };
   ctrl.refCount += 1;
 
@@ -2557,6 +2679,9 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
   if (!ctrl.onThemeKeyUp) {
     const activeCtrl = ctrl;
     ctrl.onThemeKeyUp = (event: MinimalFocusEvent) => {
+      // Typing in the composer / free-text areas (Space, arrows, Enter) can never switch the
+      // theme; skip the double getComputedStyle preset re-detection on every such keystroke.
+      if (isFreeTextEntryTarget(event.target)) return;
       const k = event.key;
       if (
         k === "Enter" ||
@@ -2619,6 +2744,8 @@ export function installPrismWebEffects(initial: ObsidianPrismEffectsSettings): (
     current.taggedStopGlyphs.clear();
     current.pendingChromeRoots.clear();
     current.pendingSeamQueue = [];
+    current.newWorkspaceRow = null;
+    current.knownComposerRoots?.clear();
 
     const taggedNodes = document.querySelectorAll(
       "[data-op-composer-card], [data-op-composer-focused], [data-op-stop-circle], [data-op-stop-glyph], [data-op-seam], [data-op-top-header], [data-op-project-monogram], [data-op-nw-stage], [data-op-nw-form], [data-op-nw-title], [data-op-nw-row]",

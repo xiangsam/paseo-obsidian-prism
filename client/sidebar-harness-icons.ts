@@ -51,6 +51,7 @@ const SIDEBAR_LIST_SELECTOR =
   '[data-testid="sidebar-status-list-scroll"], [data-testid="sidebar-project-workspace-list-scroll"], [data-testid="sidebar-pinned-list"], [data-testid="sidebar-project-list"]';
 const NON_SIDEBAR_HOT_SELECTOR =
   '[data-testid="message-input-root"], [data-testid="agent-timeline"], [data-testid="chat-timeline"], [data-paseo-markdown-tag]';
+const SYNC_DOM_SELECTOR = `[data-testid^="${ICON_TESTID_PREFIX}"], [data-testid^="${WORKSPACE_ROW_PREFIX}"], [data-op-harness-dot]`;
 
 function svgMaskDataUri(svg: string): string {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
@@ -263,6 +264,8 @@ interface TrackedAgent {
 interface HostTracker {
   agents: Map<string, TrackedAgent>;
   loaded: boolean;
+  /** Value of `loaded` at the last DOM sync request (null = never synced). */
+  syncedLoaded: boolean | null;
   cleanup: () => void;
 }
 
@@ -350,19 +353,32 @@ export function createSidebarHarnessIconController(
       }
     }
 
-    // Clear old entries for this serverId first
+    // Diff against the previous mapping for this serverId. Agent upserts arrive on every
+    // activity tick while agents stream, so only touch the DOM when a harness actually changed
+    // (otherwise every streamed chunk would trigger full-document sidebar scans).
     const prefix = `${serverId}:`;
-    for (const key of workspaceHarness.keys()) {
-      if (key.startsWith(prefix)) {
+    let changed = false;
+    for (const key of Array.from(workspaceHarness.keys())) {
+      if (key.startsWith(prefix) && !bestByWorkspace.has(key.slice(prefix.length))) {
         workspaceHarness.delete(key);
+        changed = true;
       }
     }
 
     for (const [wsId, agent] of bestByWorkspace.entries()) {
-      workspaceHarness.set(`${serverId}:${wsId}`, normalizeHarnessProvider(agent.provider));
+      const key = `${prefix}${wsId}`;
+      const harness = normalizeHarnessProvider(agent.provider);
+      if (workspaceHarness.get(key) !== harness) {
+        workspaceHarness.set(key, harness);
+        changed = true;
+      }
     }
 
-    scheduleDomSync();
+    // `loaded` flips unmatched rows to the "folder" fallback, so it also needs a DOM pass.
+    if (changed || tracker.syncedLoaded !== tracker.loaded) {
+      tracker.syncedLoaded = tracker.loaded;
+      scheduleDomSync();
+    }
   }
 
   function ensureHostSubscribed(serverId: string): void {
@@ -376,6 +392,7 @@ export function createSidebarHarnessIconController(
     const tracker: HostTracker = {
       agents,
       loaded: false,
+      syncedLoaded: null,
       cleanup: () => {
         trackerDisposed = true;
         try {
@@ -453,42 +470,43 @@ export function createSidebarHarnessIconController(
   function syncDom(): void {
     if (!enabled || disposed || typeof document === "undefined") return;
 
-    // 1. Group-by-Status & Pinned rows (render ProjectStatusIndicator with sidebar-row-project-icon-*)
-    const iconNodes = document.querySelectorAll(`[data-testid^="${ICON_TESTID_PREFIX}"]`);
-    for (let i = 0; i < iconNodes.length; i++) {
-      const el = iconNodes[i];
+    // Single document walk (attribute-prefix selectors cannot use any index, so each
+    // querySelectorAll is a full O(DOM) traversal — expensive with long chat timelines mounted).
+    const nodes = document.querySelectorAll(SYNC_DOM_SELECTOR);
+    const rowNodes: MinimalDomElement[] = [];
+
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
       if (!el) continue;
       const testId = el.getAttribute?.("data-testid") ?? "";
-      if (!testId.startsWith(ICON_TESTID_PREFIX)) continue;
-      const workspaceKey = testId.slice(ICON_TESTID_PREFIX.length);
-      const harness = resolveWorkspaceHarness(workspaceKey);
-      if (harness) {
-        if (el.dataset.opHarness !== harness) {
-          el.dataset.opHarness = harness;
-        }
-      } else if (el.dataset.opHarness !== undefined) {
-        delete el.dataset.opHarness;
-      }
-    }
 
-    // 2. Group-by-Project rows (render workspace-status-indicator-done idle dot instead of project icon)
-    // First strip stale data-op-harness-dot from any reused DOM element whose testid changed away from "done".
-    const staleDots = document.querySelectorAll(
-      '[data-op-harness-dot]:not([data-testid="workspace-status-indicator-done"])',
-    );
-    for (let i = 0; i < staleDots.length; i++) {
-      const el = staleDots[i];
-      if (el && el.dataset.opHarnessDot !== undefined) {
+      // Strip stale data-op-harness-dot from any reused DOM element whose testid changed away from "done".
+      if (testId !== "workspace-status-indicator-done" && el.dataset.opHarnessDot !== undefined) {
         delete el.dataset.opHarnessDot;
       }
+
+      // 1. Group-by-Status & Pinned rows (render ProjectStatusIndicator with sidebar-row-project-icon-*)
+      if (testId.startsWith(ICON_TESTID_PREFIX)) {
+        const workspaceKey = testId.slice(ICON_TESTID_PREFIX.length);
+        const harness = resolveWorkspaceHarness(workspaceKey);
+        if (harness) {
+          if (el.dataset.opHarness !== harness) {
+            el.dataset.opHarness = harness;
+          }
+        } else if (el.dataset.opHarness !== undefined) {
+          delete el.dataset.opHarness;
+        }
+        continue;
+      }
+
+      if (testId.startsWith(WORKSPACE_ROW_PREFIX)) {
+        rowNodes.push(el);
+      }
     }
 
-    const rowNodes = document.querySelectorAll(`[data-testid^="${WORKSPACE_ROW_PREFIX}"]`);
-    for (let i = 0; i < rowNodes.length; i++) {
-      const row = rowNodes[i];
-      if (!row) continue;
+    // 2b. Group-by-Project rows (render workspace-status-indicator-done idle dot instead of project icon)
+    for (const row of rowNodes) {
       const rowTestId = row.getAttribute?.("data-testid") ?? "";
-      if (!rowTestId.startsWith(WORKSPACE_ROW_PREFIX)) continue;
       const workspaceKey = rowTestId.slice(WORKSPACE_ROW_PREFIX.length);
       const harness = resolveWorkspaceHarness(workspaceKey);
 
@@ -507,6 +525,9 @@ export function createSidebarHarnessIconController(
   function isRelevantSidebarMutation(
     records: readonly MinimalDomMutationRecord[],
   ): boolean {
+    // Streaming markdown produces many records sharing a few targets; classify each target once
+    // per batch instead of running two ancestor `closest()` walks per record.
+    let hotTargets: Set<MinimalDomElement> | null = null;
     for (let i = 0; i < records.length; i++) {
       const rec = records[i];
       if (!rec) continue;
@@ -523,7 +544,12 @@ export function createSidebarHarnessIconController(
         continue;
       }
       if (rec.addedNodes.length === 0) continue;
-      if (t?.closest?.(NON_SIDEBAR_HOT_SELECTOR)) continue;
+      if (t && hotTargets?.has(t)) continue;
+      if (t?.closest?.(NON_SIDEBAR_HOT_SELECTOR)) {
+        if (!hotTargets) hotTargets = new Set();
+        hotTargets.add(t);
+        continue;
+      }
       if (t?.closest?.(SIDEBAR_LIST_SELECTOR)) return true;
 
       for (let j = 0; j < rec.addedNodes.length; j++) {

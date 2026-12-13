@@ -7,11 +7,14 @@ import { promisify } from "node:util";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import {
   extractProviderFamily,
+  mapWithConcurrency,
   readPersistedAgentRecord,
   resolveAgentTuiInfo,
 } from "./tui-session-resolver";
 
 const execFileAsync = promisify(execFile);
+/** Bounded parallel stat() for session directories (avoids one-syscall-at-a-time walks). */
+const STAT_CONCURRENCY = 32;
 
 type PaseoApi = PluginHandlerContext["paseo"];
 type SupportedCliProvider = "claude" | "pi" | "codex" | "opencode";
@@ -174,21 +177,26 @@ async function scanClaudeSessions(cwd: string): Promise<DetectedTerminalSession[
     } catch {
       continue;
     }
-    for (const file of files) {
-      if (!file.endsWith(".jsonl") || file.startsWith("agent-")) continue;
-      const full = path.join(dir, file);
-      const st = await stat(full).catch(() => null);
-      if (!st || !st.isFile() || st.size === 0) continue;
-      const sessionId = file.slice(0, -".jsonl".length);
-      if (!/^[0-9a-f-]{16,64}$/i.test(sessionId)) continue;
+    // Long-lived repos accumulate thousands of transcripts here; filter by name first (no I/O),
+    // then stat with bounded parallelism. Transcript contents are never read.
+    const candidates = files.filter((file) => {
+      if (!file.endsWith(".jsonl") || file.startsWith("agent-")) return false;
+      return /^[0-9a-f-]{16,64}$/i.test(file.slice(0, -".jsonl".length));
+    });
+    const stats = await mapWithConcurrency(candidates, STAT_CONCURRENCY, (file) =>
+      stat(path.join(dir, file)).catch(() => null),
+    );
+    candidates.forEach((file, i) => {
+      const st = stats[i];
+      if (!st || !st.isFile() || st.size === 0) return;
       results.push({
         provider: "claude",
-        sessionId,
+        sessionId: file.slice(0, -".jsonl".length),
         cwd: normCwd,
         mtimeMs: st.mtimeMs,
         source: "recent-disk",
       });
-    }
+    });
   }
   return results.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 10);
 }
@@ -226,13 +234,15 @@ async function scanPiSessions(cwd: string): Promise<DetectedTerminalSession[]> {
     } catch {
       continue;
     }
-    for (const file of files) {
-      if (!file.endsWith(".jsonl")) continue;
-      const full = path.join(dir, file);
-      const st = await stat(full).catch(() => null);
-      if (!st || !st.isFile() || st.size === 0) continue;
-      withStats.push({ file, full, mtimeMs: st.mtimeMs });
-    }
+    const jsonl = files.filter((file) => file.endsWith(".jsonl"));
+    const stats = await mapWithConcurrency(jsonl, STAT_CONCURRENCY, (file) =>
+      stat(path.join(dir, file)).catch(() => null),
+    );
+    jsonl.forEach((file, i) => {
+      const st = stats[i];
+      if (!st || !st.isFile() || st.size === 0) return;
+      withStats.push({ file, full: path.join(dir, file), mtimeMs: st.mtimeMs });
+    });
   }
   if (withStats.length === 0) return [];
   withStats.sort((a, b) => b.mtimeMs - a.mtimeMs);
@@ -286,15 +296,18 @@ async function scanCodexSessions(cwd: string): Promise<DetectedTerminalSession[]
         const days = (await readdir(mDir).catch(() => [])).sort().reverse().slice(0, 5);
         for (const day of days) {
           const dDir = path.join(mDir, day);
-          const files = await readdir(dDir).catch(() => []);
-          for (const f of files) {
-            if (!f.endsWith(".jsonl")) continue;
-            const full = path.join(dDir, f);
-            const st = await stat(full).catch(() => null);
+          const files = (await readdir(dDir).catch(() => [] as string[])).filter((f) =>
+            f.endsWith(".jsonl"),
+          );
+          const stats = await mapWithConcurrency(files, STAT_CONCURRENCY, (f) =>
+            stat(path.join(dDir, f)).catch(() => null),
+          );
+          files.forEach((f, i) => {
+            const st = stats[i];
             if (st?.isFile() && st.size > 0) {
-              filePaths.push({ full, mtimeMs: st.mtimeMs });
+              filePaths.push({ full: path.join(dDir, f), mtimeMs: st.mtimeMs });
             }
-          }
+          });
         }
       }
     }
@@ -1133,9 +1146,15 @@ export async function promoteTerminalSessionToChat(input: {
     preferWorkspaceId?: string,
   ): Promise<{ id: string; workspaceId?: string } | null> => {
     let crossWorkspaceMatch: { id: string; workspaceId?: string } | null = null;
-    for (const entry of entries) {
-      if (entry.agent.archivedAt) continue;
-      const info = await resolveAgentTuiInfo(entry.agent, entry.agent.title ?? null).catch(() => null);
+    // Resolve every active agent's persisted session with bounded parallelism (each may fall back
+    // to scanning $PASEO_HOME/agents/*), then apply the same in-order preference as before.
+    const live = entries.filter((entry) => !entry.agent.archivedAt);
+    const infos = await mapWithConcurrency(live, 8, (entry) =>
+      resolveAgentTuiInfo(entry.agent, entry.agent.title ?? null).catch(() => null),
+    );
+    for (let i = 0; i < live.length; i++) {
+      const entry = live[i]!;
+      const info = infos[i];
       if (info?.sessionId && info.sessionId === detected.sessionId) {
         const match = {
           id: entry.agent.id,

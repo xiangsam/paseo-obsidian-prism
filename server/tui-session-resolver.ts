@@ -1,4 +1,4 @@
-import { access, readdir, readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -58,6 +58,29 @@ export function formatShellCommand(command: string, args: readonly string[]): st
   return [command, ...args].map(shellQuoteArg).join(" ");
 }
 
+/**
+ * Maps `items` through `fn` with at most `limit` promises in flight, preserving input order.
+ * Used for directory stat / small JSON reads so large session folders (thousands of transcripts)
+ * are not walked strictly one syscall at a time, without opening unbounded file handles.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]!, index);
+    }
+  };
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker);
+  await Promise.all(workers);
+  return results;
+}
+
 async function readJsonFile<T>(filePath: string): Promise<T | null> {
   try {
     const raw = await readFile(filePath, "utf8");
@@ -79,19 +102,17 @@ export async function readPersistedAgentRecord(
     if (direct) return direct;
   }
 
-  // Fallback: scan project subdirectories inside $PASEO_HOME/agents/
+  // Fallback: scan project subdirectories inside $PASEO_HOME/agents/ (bounded-parallel; a missing
+  // file just fails the read, so no separate access() round-trip per directory). The first match
+  // in directory order wins, as before.
   try {
     const entries = await readdir(agentsDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const candidate = path.join(agentsDir, entry.name, `${agentId}.json`);
-      try {
-        await access(candidate);
-        const parsed = await readJsonFile<PersistedAgentRecord>(candidate);
-        if (parsed) return parsed;
-      } catch {
-        // Not in this directory
-      }
+    const dirs = entries.filter((entry) => entry.isDirectory());
+    const parsed = await mapWithConcurrency(dirs, 16, (entry) =>
+      readJsonFile<PersistedAgentRecord>(path.join(agentsDir, entry.name, `${agentId}.json`)),
+    );
+    for (const record of parsed) {
+      if (record) return record;
     }
   } catch {
     // Agents directory missing or unreadable

@@ -24,6 +24,9 @@ export function subscribeTuiHandoffEnabled(listener: (enabled: boolean) => void)
 }
 
 export function setTerminalHandoff(terminalId: string, agentId: string): void {
+  // Startup replays every workspace's mappings; skip no-op writes so each one doesn't
+  // refresh every workspace header button (O(workspaces x mappings) button updates).
+  if (terminalToAgent.get(terminalId) === agentId) return;
   terminalToAgent.set(terminalId, agentId);
   for (const listener of listeners) listener();
 }

@@ -1,4 +1,4 @@
-import type { PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import {
   useAgent,
   useAgents,
@@ -136,6 +136,27 @@ function compareWorkspaceRecency(
   const diff = workspaceActivityMs(b) - workspaceActivityMs(a);
   if (diff !== 0) return diff;
   return (a.title || a.name).localeCompare(b.title || b.name);
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Orders agents by workspace first (stable group order), then most recently updated first.
+ * Keeping the group order independent of updatedAt means concurrent streaming agents in
+ * different workspaces don't reshuffle the grouped projection on every activity tick.
+ */
+function compareAgentsByWorkspaceThenRecency(a: PluginAgentSnapshot, b: PluginAgentSnapshot): number {
+  return (
+    compareStrings(a.hostId, b.hostId) ||
+    compareStrings(a.workspaceId, b.workspaceId) ||
+    compareStrings(b.updatedAt, a.updatedAt)
+  );
+}
+
+function agentWorkspaceKey(a: PluginAgentSnapshot): string {
+  return `${a.hostId}:${a.workspaceId}`;
 }
 
 function startOfTodayMs(nowMs: number): number {
@@ -560,6 +581,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
 
 const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   wsRef,
+  primaryAgentRef,
   isActive,
   section,
   nowMs,
@@ -570,6 +592,8 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   onArchive,
 }: {
   wsRef: WorkspaceRef;
+  /** Most recently updated non-background agent in this workspace (resolved once by the parent). */
+  primaryAgentRef: AgentRef | null;
   isActive: boolean;
   section: SectionKey;
   nowMs: number;
@@ -580,10 +604,6 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   onArchive: (ref: WorkspaceRef, label: string) => void;
 }) {
   const ws = useWorkspace(wsRef);
-  const agentRefs = useAgents({
-    where: (a) => !a.background && a.workspaceId === wsRef.id && a.hostId === wsRef.hostId,
-    orderBy: ["updatedAt", "desc"],
-  });
   const [hovered, setHovered] = useState(false);
   const [archiveHovered, setArchiveHovered] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -613,7 +633,6 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   if (!ws) return null;
 
   const title = (ws.title || ws.name || ws.id).trim();
-  const primaryAgentRef = agentRefs[0] ?? null;
   const tsMs = workspaceActivityMs(ws);
   const relTime = formatCompactTime(tsMs, nowMs);
 
@@ -1009,6 +1028,23 @@ export function AlmaSidebarView({
     return map;
   }, [sectionGroups]);
 
+  // One O(A log A) agent projection for the whole sidebar instead of one per visible row
+  // (each row previously filtered + sorted every agent on every store update).
+  const agentGroups = useAgents({
+    where: (a) => !a.background,
+    orderBy: compareAgentsByWorkspaceThenRecency,
+    groupBy: agentWorkspaceKey,
+  });
+
+  const primaryAgentByWorkspace = useMemo(() => {
+    const map = new Map<string, AgentRef>();
+    for (const g of agentGroups) {
+      const first = g.items[0];
+      if (first) map.set(g.key, first);
+    }
+    return map;
+  }, [agentGroups]);
+
   const handleToggleProject = useCallback((projectKey: string) => {
     setSelectedProjectKey((prev) => (prev === projectKey ? null : projectKey));
   }, []);
@@ -1341,6 +1377,9 @@ export function AlmaSidebarView({
                       <AlmaWorkspaceRow
                         key={`${wsRef.hostId}:${wsRef.id}`}
                         wsRef={wsRef}
+                        primaryAgentRef={
+                          primaryAgentByWorkspace.get(`${wsRef.hostId}:${wsRef.id}`) ?? null
+                        }
                         isActive={isActive}
                         section={key}
                         nowMs={nowMs}
