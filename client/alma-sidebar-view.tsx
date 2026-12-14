@@ -23,6 +23,41 @@ type TranslateFn = (key: keyof typeof messages.resources.en) => string;
 type SidebarTheme = PluginSidebarViewProps["theme"];
 
 type SectionKey = "needs_you" | "working" | "today" | "earlier";
+type AlmaViewMode = "sessions" | "workspaces";
+
+const ALMA_VIEW_MODE_STORAGE_KEY = "op:alma-view-mode";
+
+interface MinimalStorage {
+  getItem?(key: string): string | null;
+  setItem?(key: string, value: string): void;
+}
+
+function getWebStorage(): MinimalStorage | null {
+  if (Platform.OS !== "web") return null;
+  try {
+    return ((globalThis as { localStorage?: MinimalStorage }).localStorage ?? null);
+  } catch {
+    return null;
+  }
+}
+
+function readStoredViewMode(): AlmaViewMode {
+  try {
+    const raw = getWebStorage()?.getItem?.(ALMA_VIEW_MODE_STORAGE_KEY);
+    if (raw === "workspaces" || raw === "sessions") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "sessions";
+}
+
+function writeStoredViewMode(mode: AlmaViewMode): void {
+  try {
+    getWebStorage()?.setItem?.(ALMA_VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const DEFAULT_VISIBLE_PROJECTS = 5; // + "All" = 6 cards (3 tidy rows of 2)
 const DEFAULT_TODAY_LIMIT = 14;
@@ -157,6 +192,85 @@ function compareAgentsByWorkspaceThenRecency(a: PluginAgentSnapshot, b: PluginAg
 
 function agentWorkspaceKey(a: PluginAgentSnapshot): string {
   return `${a.hostId}:${a.workspaceId}`;
+}
+
+/**
+ * Hides internal delegated subagents (created via parentAgent / paseo.parent-agent-id) and
+ * background helpers, while preserving top-level human sessions and Vesper-dispatched workers
+ * (which carry `paseo-personal-bot.dispatched-by` without a parentAgentId).
+ */
+function isDelegatedSubagent(agent: PluginAgentSnapshot): boolean {
+  if (agent.background) return true;
+  if (agent.parentAgent) return true;
+  if (agent.parentAgentId && agent.parentAgentId.trim().length > 0) return true;
+  const labels = agent.labels;
+  if (labels) {
+    const parentFromLabel =
+      labels["paseo.parent-agent-id"] ??
+      labels["paseo.parentAgentId"] ??
+      labels["parentAgentId"];
+    if (typeof parentFromLabel === "string" && parentFromLabel.trim().length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function agentActivityMs(agent: PluginAgentSnapshot): number {
+  const raw = agent.lastActivityAt || agent.updatedAt || agent.createdAt;
+  if (!raw) return 0;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function compareAgentRecency(a: PluginAgentSnapshot, b: PluginAgentSnapshot): number {
+  const diff = agentActivityMs(b) - agentActivityMs(a);
+  if (diff !== 0) return diff;
+  return compareStrings(a.title || a.id, b.title || b.id);
+}
+
+function isAgentNeedsYou(agent: PluginAgentSnapshot): boolean {
+  return (
+    agent.status === "error" ||
+    (agent.requiresAttention &&
+      (agent.attentionReason === "permission" || agent.attentionReason === "error"))
+  );
+}
+
+function isAgentRunning(agent: PluginAgentSnapshot): boolean {
+  return agent.status === "running" || agent.status === "initializing";
+}
+
+function classifyAgentSection(
+  agent: PluginAgentSnapshot,
+  todayCutoffMs: number,
+): SectionKey {
+  if (isAgentNeedsYou(agent)) return "needs_you";
+  if (isAgentRunning(agent)) return "working";
+  const ts = agentActivityMs(agent);
+  if (ts >= todayCutoffMs) return "today";
+  return "earlier";
+}
+
+const RAW_SLASH_TITLE_RE = /^\/(?:model|compact|clear|status|help|config|cost|doctor|resume|exit)\b/i;
+
+function resolveAgentDisplayTitle(
+  agent: PluginAgentSnapshot,
+  workspaceLabel: string | null,
+): string {
+  const rawTitle = (agent.title || "").trim();
+  const taskTitle = (agent.labels?.["paseo-personal-bot.task-title"] || "").trim();
+  if (rawTitle && !RAW_SLASH_TITLE_RE.test(rawTitle)) {
+    return rawTitle;
+  }
+  if (taskTitle) return taskTitle;
+  if (workspaceLabel && workspaceLabel.trim()) return workspaceLabel.trim();
+  if (rawTitle) return rawTitle;
+  return agent.id.slice(0, 7);
+}
+
+function selectWorkspaceTitle(ws: PluginWorkspaceSnapshot): string {
+  return (ws.title || ws.name || "").trim();
 }
 
 function startOfTodayMs(nowMs: number): number {
@@ -371,6 +485,8 @@ const AgentLeadingIcon = memo(function AgentLeadingIcon({
 
 const ProjectFilterCard = memo(function ProjectFilterCard({
   group,
+  itemCount,
+  unitLabel,
   selected,
   runningCount,
   needsCount,
@@ -382,6 +498,8 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
   onCreateInProject,
 }: {
   group: Group<WorkspaceRef>;
+  itemCount: number;
+  unitLabel: string;
   selected: boolean;
   runningCount: number;
   needsCount: number;
@@ -517,8 +635,8 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
           }}
         >
           {hostLabel
-            ? `${group.items.length} · ${hostLabel}`
-            : `${group.items.length} ${t("alma_wsUnit")}`}
+            ? `${itemCount} · ${hostLabel}`
+            : `${itemCount} ${unitLabel}`}
         </Text>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
@@ -575,6 +693,310 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
         </View>
       </View>
     </Pressable>
+    </View>
+  );
+});
+
+const AlmaAgentRow = memo(function AlmaAgentRow({
+  agentRef,
+  isActive,
+  section,
+  nowMs,
+  dark,
+  theme,
+  t,
+  onOpen,
+  onArchive,
+}: {
+  agentRef: AgentRef;
+  isActive: boolean;
+  section: SectionKey;
+  nowMs: number;
+  dark: boolean;
+  theme: SidebarTheme;
+  t: TranslateFn;
+  onOpen: (ref: AgentRef) => void;
+  onArchive: (ref: AgentRef, label: string) => void;
+}) {
+  const agent = useAgent(agentRef);
+  const workspaceLabel = useWorkspace(agent?.workspace ?? "", selectWorkspaceTitle);
+  const [hovered, setHovered] = useState(false);
+  const [archiveHovered, setArchiveHovered] = useState(false);
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
+
+  const title = agent ? resolveAgentDisplayTitle(agent, workspaceLabel) : "";
+
+  const handleArchivePress = useCallback(() => {
+    if (!agent) return;
+    if (!confirmArchive) {
+      setConfirmArchive(true);
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = setTimeout(() => {
+        setConfirmArchive(false);
+      }, 3800);
+      return;
+    }
+    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    setConfirmArchive(false);
+    onArchive(agent.ref, title);
+  }, [agent, confirmArchive, onArchive, title]);
+
+  if (!agent) return null;
+
+  const tsMs = agentActivityMs(agent);
+  const relTime = formatCompactTime(tsMs, nowMs);
+
+  const isFailedRow =
+    agent.status === "error" ||
+    (agent.requiresAttention && agent.attentionReason === "error");
+  const isNeedsInputRow =
+    !isFailedRow && agent.requiresAttention && agent.attentionReason === "permission";
+  const isNeedsRow = isFailedRow || isNeedsInputRow;
+  const isRunningRow = !isNeedsRow && isAgentRunning(agent);
+  const isUnreadFinished =
+    !isNeedsRow &&
+    !isRunningRow &&
+    agent.requiresAttention &&
+    agent.attentionReason === "finished";
+
+  const alertColor = isFailedRow ? theme.colors.statusDanger : theme.colors.statusWarning;
+  const statusText = isFailedRow
+    ? t("alma_statusFailed")
+    : isNeedsInputRow
+      ? t("alma_statusNeedsInput")
+      : null;
+
+  const showArchiveAction = Platform.OS === "web" && (hovered || confirmArchive);
+
+  const providerKey = agent.provider ? agent.provider.split("/")[0] || agent.provider : "";
+  const vividIcon = isRunningRow || isNeedsRow || isActive;
+  const iconColor =
+    providerKey && vividIcon
+      ? harnessIconColor(providerKey, dark, theme.colors.foregroundMuted)
+      : theme.colors.foregroundMuted;
+
+  const webHoverProps =
+    Platform.OS === "web"
+      ? ({
+          onPointerEnter: () => setHovered(true),
+          onPointerLeave: () => setHovered(false),
+        } as Record<string, unknown>)
+      : {};
+
+  return (
+    <View {...webHoverProps}>
+      <Pressable
+        testID={isActive ? "op-alma-row-active" : undefined}
+        onPress={() => onOpen(agent.ref)}
+        accessibilityLabel={workspaceLabel ? `${title} · ${workspaceLabel}` : title}
+        style={({ pressed }) => ({
+          position: "relative",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 7.5,
+          minHeight: 30,
+          paddingHorizontal: 8,
+          paddingVertical: 4,
+          borderRadius: 8,
+          backgroundColor: isActive
+            ? theme.colors.surface2
+            : pressed
+              ? theme.colors.surface2
+              : hovered
+                ? withAlpha(theme.colors.surface2, 0.56)
+                : "transparent",
+        })}
+      >
+        {isActive ? (
+          <View
+            testID="op-alma-active-bar"
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: 1,
+              top: 6,
+              bottom: 6,
+              width: 2.5,
+              borderRadius: 99,
+              backgroundColor: theme.colors.accent,
+            }}
+          />
+        ) : null}
+
+        <View
+          style={{
+            width: 16,
+            height: 16,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            opacity: section === "earlier" && !isActive ? 0.78 : 0.96,
+          }}
+        >
+          {providerKey ? (
+            <ProviderIcon
+              provider={providerKey}
+              hostId={agent.hostId}
+              size={14}
+              color={iconColor}
+            />
+          ) : (
+            <Icon name="Terminal" size={13} color={iconColor} />
+          )}
+        </View>
+
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            color: isActive
+              ? theme.colors.foreground
+              : section === "earlier"
+                ? withAlpha(theme.colors.foreground, 0.82)
+                : theme.colors.foreground,
+            fontSize: 12.5,
+            fontWeight: isActive || isRunningRow ? "500" : "400",
+          }}
+        >
+          {title}
+        </Text>
+
+        {showArchiveAction ? (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation?.();
+              handleArchivePress();
+            }}
+            onHoverIn={() => setArchiveHovered(true)}
+            onHoverOut={() => setArchiveHovered(false)}
+            hitSlop={4}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 3,
+              paddingHorizontal: confirmArchive ? 5 : 4,
+              paddingVertical: 3,
+              borderRadius: 5,
+              backgroundColor: confirmArchive
+                ? withAlpha(theme.colors.statusDanger, archiveHovered ? 0.24 : 0.16)
+                : pressed
+                  ? withAlpha(theme.colors.foreground, 0.14)
+                  : archiveHovered
+                    ? withAlpha(theme.colors.foreground, 0.1)
+                    : "transparent",
+            })}
+          >
+            <Icon
+              name="Archive"
+              size={12}
+              color={
+                confirmArchive
+                  ? theme.colors.statusDanger
+                  : archiveHovered
+                    ? theme.colors.foreground
+                    : theme.colors.foregroundMuted
+              }
+            />
+            {confirmArchive ? (
+              <Text
+                style={{
+                  color: theme.colors.statusDanger,
+                  fontSize: 10,
+                  fontWeight: "600",
+                }}
+              >
+                {t("alma_confirmArchive")}
+              </Text>
+            ) : null}
+          </Pressable>
+        ) : isNeedsRow && statusText ? (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 3,
+              paddingHorizontal: 6,
+              paddingVertical: 1.5,
+              borderRadius: 999,
+              backgroundColor: withAlpha(alertColor, dark ? 0.15 : 0.11),
+              flexShrink: 0,
+            }}
+          >
+            <LiveRadarDot color={alertColor} size={4.5} />
+            <Text
+              style={{
+                color: alertColor,
+                fontSize: 10,
+                fontWeight: "600",
+              }}
+            >
+              {statusText}
+            </Text>
+          </View>
+        ) : isRunningRow ? (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4.5,
+              paddingHorizontal: 6,
+              paddingVertical: 2,
+              borderRadius: 999,
+              backgroundColor: withAlpha(theme.colors.accent, dark ? 0.13 : 0.1),
+              flexShrink: 0,
+            }}
+          >
+            <LiveOrbitSpinner color={theme.colors.accent} size={10.5} />
+            {relTime ? (
+              <Text
+                style={{
+                  color: theme.colors.accent,
+                  fontSize: 10.5,
+                  fontWeight: "500",
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {relTime}
+              </Text>
+            ) : null}
+          </View>
+        ) : relTime || isUnreadFinished ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
+            {isUnreadFinished ? (
+              <View
+                style={{
+                  width: 5,
+                  height: 5,
+                  borderRadius: 999,
+                  backgroundColor: theme.colors.accent,
+                }}
+              />
+            ) : null}
+            {relTime ? (
+              <Text
+                style={{
+                  color: isUnreadFinished
+                    ? theme.colors.foregroundMuted
+                    : withAlpha(theme.colors.foregroundMuted, 0.72),
+                  fontSize: 10.5,
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {relTime}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </Pressable>
     </View>
   );
 });
@@ -900,6 +1322,7 @@ export function AlmaSidebarView({
     syncPrismWebTheme();
   }, [theme.colors.surface0, theme.colors.accent, theme.colors.border]);
 
+  const [viewMode, setViewMode] = useState<AlmaViewMode>(readStoredViewMode);
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
   const [projectsExpanded, setProjectsExpanded] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Partial<Record<SectionKey, boolean>>>(
@@ -907,6 +1330,11 @@ export function AlmaSidebarView({
   );
   const [expandedLimits, setExpandedLimits] = useState<Partial<Record<SectionKey, boolean>>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const handleChangeViewMode = useCallback((mode: AlmaViewMode) => {
+    setViewMode(mode);
+    writeStoredViewMode(mode);
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 60_000);
@@ -933,43 +1361,130 @@ export function AlmaSidebarView({
     }),
   });
 
-  const runningByProjectGroups = useWorkspaces({
-    where: (ws) => !ws.background && !ws.archivingAt && ws.indicator === "running",
+  const workspaceToProjectKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const g of projectGroups) {
+      for (const wsRef of g.items) {
+        map.set(`${wsRef.hostId}:${wsRef.id}`, g.key);
+      }
+    }
+    return map;
+  }, [projectGroups]);
+
+  // One O(A log A) agent projection by workspace: powers both primary workspace harness icons
+  // (Workspaces mode) and empty-workspace detection (Sessions mode), excluding internal subagents.
+  const agentGroups = useAgents({
+    where: (a) => !isDelegatedSubagent(a),
+    orderBy: compareAgentsByWorkspaceThenRecency,
+    groupBy: agentWorkspaceKey,
+  });
+
+  const { primaryAgentByWorkspace, workspacesWithVisibleAgents } = useMemo(() => {
+    const primary = new Map<string, AgentRef>();
+    const occupied = new Set<string>();
+    for (const g of agentGroups) {
+      occupied.add(g.key);
+      const first = g.items[0];
+      if (first) primary.set(g.key, first);
+    }
+    return { primaryAgentByWorkspace: primary, workspacesWithVisibleAgents: occupied };
+  }, [agentGroups]);
+
+  const runningWsByProjectGroups = useWorkspaces({
+    where: (ws) =>
+      viewMode === "workspaces" && !ws.background && !ws.archivingAt && ws.indicator === "running",
     groupBy: (ws) => `${ws.hostId}:${ws.projectId}`,
   });
 
-  const needsByProjectGroups = useWorkspaces({
+  const needsWsByProjectGroups = useWorkspaces({
     where: (ws) =>
+      viewMode === "workspaces" &&
       !ws.background &&
       !ws.archivingAt &&
       (ws.indicator === "needs_input" || ws.indicator === "failed"),
     groupBy: (ws) => `${ws.hostId}:${ws.projectId}`,
   });
 
+  const agentsByProjectGroups = useAgents({
+    where: (a) =>
+      viewMode === "sessions" &&
+      !isDelegatedSubagent(a) &&
+      workspaceToProjectKey.has(agentWorkspaceKey(a)),
+    groupBy: (a) => workspaceToProjectKey.get(agentWorkspaceKey(a)) ?? "",
+  });
+
+  const runningAgentsByProjectGroups = useAgents({
+    where: (a) =>
+      viewMode === "sessions" &&
+      !isDelegatedSubagent(a) &&
+      !isAgentNeedsYou(a) &&
+      isAgentRunning(a) &&
+      workspaceToProjectKey.has(agentWorkspaceKey(a)),
+    groupBy: (a) => workspaceToProjectKey.get(agentWorkspaceKey(a)) ?? "",
+  });
+
+  const needsAgentsByProjectGroups = useAgents({
+    where: (a) =>
+      viewMode === "sessions" &&
+      !isDelegatedSubagent(a) &&
+      isAgentNeedsYou(a) &&
+      workspaceToProjectKey.has(agentWorkspaceKey(a)),
+    groupBy: (a) => workspaceToProjectKey.get(agentWorkspaceKey(a)) ?? "",
+  });
+
   const { runningCountMap, totalRunning } = useMemo(() => {
+    const source =
+      viewMode === "sessions" ? runningAgentsByProjectGroups : runningWsByProjectGroups;
     const map = new Map<string, number>();
     let total = 0;
-    for (const g of runningByProjectGroups) {
+    for (const g of source) {
+      if (!g.key) continue;
       map.set(g.key, g.items.length);
       total += g.items.length;
     }
     return { runningCountMap: map, totalRunning: total };
-  }, [runningByProjectGroups]);
+  }, [runningAgentsByProjectGroups, runningWsByProjectGroups, viewMode]);
 
   const { needsCountMap, totalNeeds } = useMemo(() => {
+    const source = viewMode === "sessions" ? needsAgentsByProjectGroups : needsWsByProjectGroups;
     const map = new Map<string, number>();
     let total = 0;
-    for (const g of needsByProjectGroups) {
+    for (const g of source) {
+      if (!g.key) continue;
       map.set(g.key, g.items.length);
       total += g.items.length;
     }
     return { needsCountMap: map, totalNeeds: total };
-  }, [needsByProjectGroups]);
+  }, [needsAgentsByProjectGroups, needsWsByProjectGroups, viewMode]);
 
-  const totalWorkspaces = useMemo(
-    () => projectGroups.reduce((acc, g) => acc + g.items.length, 0),
-    [projectGroups],
-  );
+  const { projectItemCountMap, totalItems } = useMemo(() => {
+    const map = new Map<string, number>();
+    if (viewMode === "workspaces") {
+      let total = 0;
+      for (const g of projectGroups) {
+        map.set(g.key, g.items.length);
+        total += g.items.length;
+      }
+      return { projectItemCountMap: map, totalItems: total };
+    }
+    const agentCountByProject = new Map<string, number>();
+    for (const g of agentsByProjectGroups) {
+      if (g.key) agentCountByProject.set(g.key, g.items.length);
+    }
+    let total = 0;
+    for (const g of projectGroups) {
+      let emptyWs = 0;
+      for (const wsRef of g.items) {
+        if (!workspacesWithVisibleAgents.has(`${wsRef.hostId}:${wsRef.id}`)) {
+          emptyWs += 1;
+        }
+      }
+      const count = (agentCountByProject.get(g.key) ?? 0) + emptyWs;
+      map.set(g.key, count);
+      total += count;
+    }
+    return { projectItemCountMap: map, totalItems: total };
+  }, [agentsByProjectGroups, projectGroups, viewMode, workspacesWithVisibleAgents]);
 
   // Detect duplicate project names across multiple hosts so we only show host hint when disambiguation helps
   const duplicateProjectNames = useMemo(() => {
@@ -1020,30 +1535,80 @@ export function AlmaSidebarView({
     groupBy: (ws) => classifyWorkspaceSection(ws, todayCutoffMs),
   });
 
-  const sectionsMap = useMemo(() => {
-    const map = new Map<SectionKey, readonly WorkspaceRef[]>();
-    for (const g of sectionGroups) {
-      map.set(g.key as SectionKey, g.items);
-    }
-    return map;
-  }, [sectionGroups]);
-
-  // One O(A log A) agent projection for the whole sidebar instead of one per visible row
-  // (each row previously filtered + sorted every agent on every store update).
-  const agentGroups = useAgents({
-    where: (a) => !a.background,
-    orderBy: compareAgentsByWorkspaceThenRecency,
-    groupBy: agentWorkspaceKey,
+  const agentSectionGroups = useAgents({
+    where: (a) => {
+      if (viewMode !== "sessions" || isDelegatedSubagent(a)) return false;
+      const projectKey = workspaceToProjectKey.get(agentWorkspaceKey(a));
+      if (!projectKey) return false;
+      if (selectedProjectKey && projectKey !== selectedProjectKey) return false;
+      return true;
+    },
+    orderBy: compareAgentRecency,
+    groupBy: (a) => classifyAgentSection(a, todayCutoffMs),
   });
 
-  const primaryAgentByWorkspace = useMemo(() => {
-    const map = new Map<string, AgentRef>();
-    for (const g of agentGroups) {
-      const first = g.items[0];
-      if (first) map.set(g.key, first);
+  type SectionRowEntry =
+    | { kind: "agent"; key: string; ref: AgentRef }
+    | { kind: "workspace"; key: string; ref: WorkspaceRef };
+
+  const sectionEntriesMap = useMemo(() => {
+    const map = new Map<SectionKey, SectionRowEntry[]>();
+    if (viewMode === "workspaces") {
+      for (const g of sectionGroups) {
+        map.set(
+          g.key as SectionKey,
+          g.items.map((ref) => ({
+            kind: "workspace" as const,
+            key: `ws:${ref.hostId}:${ref.id}`,
+            ref,
+          })),
+        );
+      }
+      return map;
+    }
+
+    const wsBySection = new Map<SectionKey, readonly WorkspaceRef[]>();
+    for (const g of sectionGroups) {
+      wsBySection.set(g.key as SectionKey, g.items);
+    }
+    const agentsBySection = new Map<SectionKey, readonly AgentRef[]>();
+    for (const g of agentSectionGroups) {
+      agentsBySection.set(g.key as SectionKey, g.items);
+    }
+
+    const allKeys: SectionKey[] = ["needs_you", "working", "today", "earlier"];
+    for (const sec of allKeys) {
+      const entries: SectionRowEntry[] = [];
+      // Empty workspaces (0 visible agents, e.g. just clicked '+' on a project card) stay visible
+      // as fallback rows so freshly created workspaces never vanish before their first prompt.
+      const wsItems = wsBySection.get(sec);
+      if (wsItems) {
+        for (const wsRef of wsItems) {
+          if (!workspacesWithVisibleAgents.has(`${wsRef.hostId}:${wsRef.id}`)) {
+            entries.push({
+              kind: "workspace",
+              key: `ws:${wsRef.hostId}:${wsRef.id}`,
+              ref: wsRef,
+            });
+          }
+        }
+      }
+      const agItems = agentsBySection.get(sec);
+      if (agItems) {
+        for (const agRef of agItems) {
+          entries.push({
+            kind: "agent",
+            key: `ag:${agRef.hostId}:${agRef.id}`,
+            ref: agRef,
+          });
+        }
+      }
+      if (entries.length > 0) {
+        map.set(sec, entries);
+      }
     }
     return map;
-  }, [agentGroups]);
+  }, [agentSectionGroups, sectionGroups, viewMode, workspacesWithVisibleAgents]);
 
   const handleToggleProject = useCallback((projectKey: string) => {
     setSelectedProjectKey((prev) => (prev === projectKey ? null : projectKey));
@@ -1052,6 +1617,16 @@ export function AlmaSidebarView({
   const handleOpenWorkspace = useCallback(
     (ref: WorkspaceRef) => {
       navigation.openWorkspace(ref);
+      if (layout.compact) {
+        dismiss();
+      }
+    },
+    [dismiss, layout.compact, navigation],
+  );
+
+  const handleOpenAgent = useCallback(
+    (ref: AgentRef) => {
+      navigation.openAgent(ref);
       if (layout.compact) {
         dismiss();
       }
@@ -1089,6 +1664,20 @@ export function AlmaSidebarView({
     [paseo, t, toast],
   );
 
+  const handleArchiveAgent = useCallback(
+    async (ref: AgentRef, label: string) => {
+      try {
+        await paseo.agents.ref(ref).archive();
+        toast.show(`${t("alma_archivedToast")}: ${label}`, { variant: "info" });
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t("alma_archiveSessionFailed"));
+      }
+    },
+    [paseo, t, toast],
+  );
+
+  const itemUnitLabel = viewMode === "sessions" ? t("alma_sessionUnit") : t("alma_wsUnit");
+
   const orderedSections: Array<{ key: SectionKey; label: string; defaultLimit: number }> = useMemo(
     () => [
       { key: "needs_you", label: t("alma_sectionNeedsYou"), defaultLimit: 20 },
@@ -1117,28 +1706,81 @@ export function AlmaSidebarView({
             alignItems: "center",
             justifyContent: "space-between",
             paddingHorizontal: 4,
+            gap: 6,
           }}
         >
-          <Text
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
+            <Text
+              style={{
+                color: theme.colors.foregroundMuted,
+                fontSize: 11,
+                fontWeight: "600",
+              }}
+            >
+              {t("alma_projectsHeader")}
+            </Text>
+            {selectedProjectKey ? (
+              <Pressable
+                onPress={() => setSelectedProjectKey(null)}
+                hitSlop={6}
+                style={({ pressed }) => ({ opacity: pressed ? 0.65 : 0.9 })}
+              >
+                <Text style={{ color: theme.colors.accent, fontSize: 10.5, fontWeight: "500" }}>
+                  {t("alma_showAll")}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {/* Compact Sessions / Workspaces segmented switch */}
+          <View
             style={{
-              color: theme.colors.foregroundMuted,
-              fontSize: 11,
-              fontWeight: "600",
+              flexDirection: "row",
+              alignItems: "center",
+              padding: 1.5,
+              borderRadius: 6,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              backgroundColor: theme.colors.surface1,
+              flexShrink: 0,
             }}
           >
-            {t("alma_projectsHeader")}
-          </Text>
-          {selectedProjectKey ? (
-            <Pressable
-              onPress={() => setSelectedProjectKey(null)}
-              hitSlop={6}
-              style={({ pressed }) => ({ opacity: pressed ? 0.65 : 0.9 })}
-            >
-              <Text style={{ color: theme.colors.accent, fontSize: 10.5, fontWeight: "500" }}>
-                {t("alma_showAll")}
-              </Text>
-            </Pressable>
-          ) : null}
+            {(
+              [
+                { mode: "sessions" as const, label: t("alma_modeSessions") },
+                { mode: "workspaces" as const, label: t("alma_modeWorkspaces") },
+              ] as const
+            ).map(({ mode, label }) => {
+              const activeMode = viewMode === mode;
+              return (
+                <Pressable
+                  key={mode}
+                  onPress={() => handleChangeViewMode(mode)}
+                  hitSlop={2}
+                  style={({ pressed }) => ({
+                    paddingHorizontal: 6,
+                    paddingVertical: 1.5,
+                    borderRadius: 4.5,
+                    backgroundColor: activeMode
+                      ? theme.colors.surface2
+                      : pressed
+                        ? withAlpha(theme.colors.surface2, 0.5)
+                        : "transparent",
+                  })}
+                >
+                  <Text
+                    style={{
+                      color: activeMode ? theme.colors.foreground : theme.colors.foregroundMuted,
+                      fontSize: 10,
+                      fontWeight: activeMode ? "600" : "500",
+                    }}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
 
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -1194,7 +1836,7 @@ export function AlmaSidebarView({
                 numberOfLines={1}
                 style={{ color: theme.colors.foregroundMuted, fontSize: 10.5 }}
               >
-                {`${totalWorkspaces} ${t("alma_wsUnit")}`}
+                {`${totalItems} ${itemUnitLabel}`}
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                 {totalNeeds > 0 ? (
@@ -1261,6 +1903,8 @@ export function AlmaSidebarView({
               <ProjectFilterCard
                 key={group.key}
                 group={group}
+                itemCount={projectItemCountMap.get(group.key) ?? 0}
+                unitLabel={itemUnitLabel}
                 selected={selectedProjectKey === group.key}
                 runningCount={runningCountMap.get(group.key) ?? 0}
                 needsCount={needsCountMap.get(group.key) ?? 0}
@@ -1295,16 +1939,16 @@ export function AlmaSidebarView({
         ) : null}
       </View>
 
-      {/* Ultra-compact 1-line workspace sections */}
-      {totalWorkspaces === 0 ? (
+      {/* Ultra-compact 1-line session / workspace sections */}
+      {totalItems === 0 ? (
         <View style={{ paddingVertical: 20, alignItems: "center" }}>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-            {t("alma_emptyWorkspaces")}
+            {viewMode === "sessions" ? t("alma_emptySessions") : t("alma_emptyWorkspaces")}
           </Text>
         </View>
       ) : (
         orderedSections.map(({ key, label, defaultLimit }) => {
-          const items = sectionsMap.get(key);
+          const items = sectionEntriesMap.get(key);
           if (!items || items.length === 0) return null;
           const isCollapsed = Boolean(collapsedSections[key]);
           const isExpandedLimit = Boolean(expandedLimits[key]);
@@ -1369,13 +2013,33 @@ export function AlmaSidebarView({
 
               {!isCollapsed ? (
                 <View style={{ gap: 1 }}>
-                  {visibleItems.map((wsRef) => {
+                  {visibleItems.map((entry) => {
+                    if (entry.kind === "agent") {
+                      const isActive =
+                        active.agent?.id === entry.ref.id &&
+                        active.agent?.hostId === entry.ref.hostId;
+                      return (
+                        <AlmaAgentRow
+                          key={entry.key}
+                          agentRef={entry.ref}
+                          isActive={isActive}
+                          section={key}
+                          nowMs={nowMs}
+                          dark={dark}
+                          theme={theme}
+                          t={t}
+                          onOpen={handleOpenAgent}
+                          onArchive={handleArchiveAgent}
+                        />
+                      );
+                    }
+                    const wsRef = entry.ref;
                     const isActive =
                       active.workspace?.id === wsRef.id &&
                       active.workspace?.hostId === wsRef.hostId;
                     return (
                       <AlmaWorkspaceRow
-                        key={`${wsRef.hostId}:${wsRef.id}`}
+                        key={entry.key}
                         wsRef={wsRef}
                         primaryAgentRef={
                           primaryAgentByWorkspace.get(`${wsRef.hostId}:${wsRef.id}`) ?? null
