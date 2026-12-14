@@ -321,7 +321,7 @@ function toTrackedAgent(raw: Record<string, unknown>): TrackedAgent | null {
 }
 
 export function createSidebarHarnessIconController(
-  _client?: PluginClientContext,
+  client?: PluginClientContext,
 ): SidebarHarnessIconController {
   if (Platform.OS !== "web" || typeof document === "undefined") {
     return { setEnabled: () => {}, dispose: () => {} };
@@ -333,6 +333,8 @@ export function createSidebarHarnessIconController(
   let scheduledFrame: number | null = null;
   const hostTrackers = new Map<string, HostTracker>();
   const workspaceHarness = new Map<string, string>();
+  const isAlmaViewActive = (): boolean => Boolean(client?.sidebarView?.isActive("alma-compact"));
+  let unsubSidebarView: (() => void) | null = null;
 
   function recomputeHostWorkspaces(serverId: string): void {
     const tracker = hostTrackers.get(serverId);
@@ -469,6 +471,9 @@ export function createSidebarHarnessIconController(
 
   function syncDom(): void {
     if (!enabled || disposed || typeof document === "undefined") return;
+    // Skip native sidebar DOM scans whenever the Alma plugin sidebar view is active
+    // (Alma renders provider icons natively via React without DOM patching).
+    if (isAlmaViewActive()) return;
 
     // Single document walk (attribute-prefix selectors cannot use any index, so each
     // querySelectorAll is a full O(DOM) traversal — expensive with long chat timelines mounted).
@@ -604,10 +609,18 @@ export function createSidebarHarnessIconController(
 
   function start(): void {
     if (disposed || typeof document === "undefined") return;
+    if (!unsubSidebarView && client?.sidebarView?.subscribe) {
+      unsubSidebarView = client.sidebarView.subscribe(() => {
+        if (enabled && !disposed && !isAlmaViewActive()) {
+          scheduleDomSync();
+        }
+      });
+    }
     syncDom();
 
     if (!observer && typeof MutationObserver === "function" && document.body) {
       observer = new MutationObserver((records) => {
+        if (isAlmaViewActive()) return;
         if (!isRelevantSidebarMutation(records)) return;
         // Run synchronously in the mutation microtask (pre-paint) to avoid 1-frame flicker
         // when switching grouping mode (Project <-> Status) or expanding sections.
@@ -627,6 +640,8 @@ export function createSidebarHarnessIconController(
       cancelAnimationFrame(scheduledFrame);
       scheduledFrame = null;
     }
+    unsubSidebarView?.();
+    unsubSidebarView = null;
     observer?.disconnect();
     observer = null;
     for (const tracker of hostTrackers.values()) {

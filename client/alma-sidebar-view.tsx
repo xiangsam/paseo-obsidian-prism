@@ -9,10 +9,11 @@ import {
   useWorkspaces,
   type AgentRef,
   type Group,
+  type PluginSidebarViewController,
   type PluginSidebarViewProps,
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
-import { Icon, ProviderIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, ProjectIcon, ProviderIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Platform, Pressable, Text, View } from "react-native";
 import { normalizeHarnessProvider } from "./sidebar-harness-icons";
@@ -26,6 +27,70 @@ type SectionKey = "needs_you" | "working" | "today" | "earlier";
 type AlmaViewMode = "sessions" | "workspaces";
 
 const ALMA_VIEW_MODE_STORAGE_KEY = "op:alma-view-mode";
+export const ALMA_SIDEBAR_VIEW_ID = "alma-compact";
+
+let activeSidebarViewController: PluginSidebarViewController | null = null;
+const sidebarControllerListeners = new Set<() => void>();
+
+export function setAlmaSidebarViewController(
+  controller: PluginSidebarViewController | null,
+): void {
+  activeSidebarViewController = controller;
+  for (const fn of sidebarControllerListeners) fn();
+}
+
+export function useAlmaSidebarViewControl(): {
+  supported: boolean;
+  active: boolean;
+  setActive: (next: boolean) => Promise<void>;
+} {
+  const [controller, setController] = useState<PluginSidebarViewController | null>(
+    () => activeSidebarViewController,
+  );
+  const [, setVersion] = useState(0);
+
+  useEffect(() => {
+    const syncController = () => {
+      setController(activeSidebarViewController);
+      setVersion((v) => v + 1);
+    };
+    sidebarControllerListeners.add(syncController);
+    return () => {
+      sidebarControllerListeners.delete(syncController);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!controller?.subscribe) return;
+    const unsub = controller.subscribe(() => setVersion((v) => v + 1));
+    return () => {
+      void unsub();
+    };
+  }, [controller]);
+
+  const active = controller ? controller.isActive(ALMA_SIDEBAR_VIEW_ID) : false;
+  const setActive = useCallback(async (next: boolean) => {
+    const current = activeSidebarViewController;
+    if (!current) return;
+    if (next) {
+      await current.select(ALMA_SIDEBAR_VIEW_ID);
+    } else {
+      await current.selectDefault();
+    }
+  }, []);
+
+  return { supported: Boolean(controller), active, setActive };
+}
+
+function getAlmaFontScale(theme: SidebarTheme): number {
+  const base = theme.fontSize?.base;
+  if (typeof base !== "number" || !Number.isFinite(base) || base <= 0) return 1;
+  return Math.min(1.22, Math.max(0.88, base / 14));
+}
+
+function scaleFont(px: number, scale: number): number {
+  return scale === 1 ? px : Math.round(px * scale * 2) / 2;
+}
 
 interface MinimalStorage {
   getItem?(key: string): string | null;
@@ -241,12 +306,16 @@ function isAgentRunning(agent: PluginAgentSnapshot): boolean {
   return agent.status === "running" || agent.status === "initializing";
 }
 
+function isAgentWaiting(agent: PluginAgentSnapshot): boolean {
+  return !isAgentRunning(agent) && !isAgentNeedsYou(agent) && (agent.backgroundWork?.count ?? 0) > 0;
+}
+
 function classifyAgentSection(
   agent: PluginAgentSnapshot,
   todayCutoffMs: number,
 ): SectionKey {
   if (isAgentNeedsYou(agent)) return "needs_you";
-  if (isAgentRunning(agent)) return "working";
+  if (isAgentRunning(agent) || isAgentWaiting(agent)) return "working";
   const ts = agentActivityMs(agent);
   if (ts >= todayCutoffMs) return "today";
   return "earlier";
@@ -288,7 +357,7 @@ function classifyWorkspaceSection(
   if (ws.indicator === "needs_input" || ws.indicator === "failed") {
     return "needs_you";
   }
-  if (ws.indicator === "running") {
+  if (ws.indicator === "running" || ws.indicator === "waiting") {
     return "working";
   }
   const ts = workspaceActivityMs(ws);
@@ -517,6 +586,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
   const displayName = group.title || sampleWs?.projectDisplayName || group.key;
   const iconName = sampleWs?.projectKind === "git" ? "GitBranch" : "Folder";
   const emblemTint = projectEmblemTint(displayName, dark);
+  const fontScale = getAlmaFontScale(theme);
 
   const webHoverProps =
     Platform.OS === "web"
@@ -569,11 +639,19 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
           minWidth: 0,
         }}
       >
-        <Icon
-          name={iconName}
-          size={11.5}
-          color={selected ? theme.colors.accent : emblemTint}
-        />
+        {sampleWs ? (
+          <ProjectIcon
+            project={sampleWs.project}
+            size={13}
+            displayName={displayName}
+          />
+        ) : (
+          <Icon
+            name={iconName}
+            size={11.5}
+            color={selected ? theme.colors.accent : emblemTint}
+          />
+        )}
         <Text
           numberOfLines={1}
           ellipsizeMode="tail"
@@ -581,7 +659,7 @@ const ProjectFilterCard = memo(function ProjectFilterCard({
             flex: 1,
             minWidth: 0,
             color: theme.colors.foreground,
-            fontSize: 11.5,
+            fontSize: scaleFont(11.5, fontScale),
             fontWeight: "600",
             paddingRight: (selected || hovered) && sampleWs ? 18 : 0,
           }}
@@ -760,11 +838,14 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
     !isFailedRow && agent.requiresAttention && agent.attentionReason === "permission";
   const isNeedsRow = isFailedRow || isNeedsInputRow;
   const isRunningRow = !isNeedsRow && isAgentRunning(agent);
+  const isWaitingRow = !isNeedsRow && !isRunningRow && isAgentWaiting(agent);
   const isUnreadFinished =
     !isNeedsRow &&
     !isRunningRow &&
+    !isWaitingRow &&
     agent.requiresAttention &&
     agent.attentionReason === "finished";
+  const fontScale = getAlmaFontScale(theme);
 
   const alertColor = isFailedRow ? theme.colors.statusDanger : theme.colors.statusWarning;
   const statusText = isFailedRow
@@ -776,7 +857,7 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
   const showArchiveAction = Platform.OS === "web" && (hovered || confirmArchive);
 
   const providerKey = agent.provider ? agent.provider.split("/")[0] || agent.provider : "";
-  const vividIcon = isRunningRow || isNeedsRow || isActive;
+  const vividIcon = isRunningRow || isWaitingRow || isNeedsRow || isActive;
   const iconColor =
     providerKey && vividIcon
       ? harnessIconColor(providerKey, dark, theme.colors.foregroundMuted)
@@ -863,8 +944,8 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
               : section === "earlier"
                 ? withAlpha(theme.colors.foreground, 0.82)
                 : theme.colors.foreground,
-            fontSize: 12.5,
-            fontWeight: isActive || isRunningRow ? "500" : "400",
+            fontSize: scaleFont(12.5, fontScale),
+            fontWeight: isActive || isRunningRow || isWaitingRow ? "500" : "400",
           }}
         >
           {title}
@@ -969,6 +1050,33 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
               </Text>
             ) : null}
           </View>
+        ) : isWaitingRow ? (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 3.5,
+              paddingHorizontal: 6,
+              paddingVertical: 1.5,
+              borderRadius: 999,
+              backgroundColor: withAlpha(theme.colors.accent, dark ? 0.1 : 0.08),
+              flexShrink: 0,
+            }}
+          >
+            <LiveRadarDot color={theme.colors.accent} size={4.5} />
+            <Text
+              style={{
+                color: withAlpha(theme.colors.accent, 0.92),
+                fontSize: 10,
+                fontWeight: "500",
+                fontVariant: ["tabular-nums"],
+              }}
+            >
+              {agent.backgroundWork.count > 1
+                ? `${t("alma_statusWaiting")} ${agent.backgroundWork.count}`
+                : t("alma_statusWaiting")}
+            </Text>
+          </View>
         ) : relTime || isUnreadFinished ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
             {isUnreadFinished ? (
@@ -1059,8 +1167,10 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   const relTime = formatCompactTime(tsMs, nowMs);
 
   const isRunningRow = ws.indicator === "running";
+  const isWaitingRow = ws.indicator === "waiting";
   const isNeedsRow = ws.indicator === "needs_input" || ws.indicator === "failed";
   const isUnreadFinished = ws.indicator === "attention";
+  const fontScale = getAlmaFontScale(theme);
 
   const alertColor =
     ws.indicator === "failed" ? theme.colors.statusDanger : theme.colors.statusWarning;
@@ -1139,7 +1249,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
           <AgentLeadingIcon
             agentRef={primaryAgentRef}
             dark={dark}
-            vivid={isRunningRow || isNeedsRow || isActive}
+            vivid={isRunningRow || isWaitingRow || isNeedsRow || isActive}
             fallbackColor={theme.colors.foregroundMuted}
             size={14}
           />
@@ -1148,7 +1258,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
             name={ws.projectKind === "git" ? "GitBranch" : "Folder"}
             size={13}
             color={
-              isRunningRow || isNeedsRow || isActive
+              isRunningRow || isWaitingRow || isNeedsRow || isActive
                 ? projectEmblemTint(ws.projectDisplayName || title, dark)
                 : theme.colors.foregroundMuted
             }
@@ -1167,8 +1277,8 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
             : section === "earlier"
               ? withAlpha(theme.colors.foreground, 0.82)
               : theme.colors.foreground,
-          fontSize: 12.5,
-          fontWeight: isActive || isRunningRow ? "500" : "400",
+          fontSize: scaleFont(12.5, fontScale),
+          fontWeight: isActive || isRunningRow || isWaitingRow ? "500" : "400",
         }}
       >
         {title}
@@ -1272,6 +1382,30 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
               {relTime}
             </Text>
           ) : null}
+        </View>
+      ) : isWaitingRow ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 3.5,
+            paddingHorizontal: 6,
+            paddingVertical: 1.5,
+            borderRadius: 999,
+            backgroundColor: withAlpha(theme.colors.accent, dark ? 0.1 : 0.08),
+            flexShrink: 0,
+          }}
+        >
+          <LiveRadarDot color={theme.colors.accent} size={4.5} />
+          <Text
+            style={{
+              color: withAlpha(theme.colors.accent, 0.92),
+              fontSize: 10,
+              fontWeight: "500",
+            }}
+          >
+            {t("alma_statusWaiting")}
+          </Text>
         </View>
       ) : relTime || isUnreadFinished ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>

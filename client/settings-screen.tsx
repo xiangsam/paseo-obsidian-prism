@@ -22,6 +22,7 @@ import {
   obsidianPrismEffectsSettings,
 } from "../shared/effects-settings";
 import { OBSIDIAN_PRISM_PRESETS, type ObsidianPrismThemeId } from "../shared/themes";
+import { useAlmaSidebarViewControl } from "./alma-sidebar-view";
 import { setCompactThinkingEnabled } from "./thinking";
 import { setSidebarHarnessIconsEnabled } from "./sidebar-harness-icons";
 import { setTuiHandoffEnabled } from "./tui-handoff-state";
@@ -46,6 +47,7 @@ const THEME_NAME_KEYS: Record<
 export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const { t } = useTranslation(messages);
   const settings = useSettings(obsidianPrismEffectsSettings);
+  const almaSidebar = useAlmaSidebarViewControl();
 
   useEffect(() => {
     syncPrismWebTheme();
@@ -273,6 +275,16 @@ export function ObsidianPrismSettingsScreen({ theme, layout }: PluginSurfaceProp
                   void commit({ sidebarPolish });
                 }}
               />
+              {almaSidebar.supported ? (
+                <SettingsSwitch
+                  label={t("almaSidebarToggleLabel")}
+                  hint={t("almaSidebarToggleHint")}
+                  value={almaSidebar.active}
+                  onValueChange={(next) => {
+                    void almaSidebar.setActive(next);
+                  }}
+                />
+              ) : null}
               <SettingsSwitch
                 label={t("compactSidebarLabel")}
                 hint={t("compactSidebarHint")}

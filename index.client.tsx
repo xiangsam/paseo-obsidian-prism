@@ -1,7 +1,11 @@
 import { settingsRpc } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { AlmaSidebarView } from "./client/alma-sidebar-view";
-import { RemoteBotHandoffPill } from "./client/bot-handoff-pill";
+import {
+  ALMA_SIDEBAR_VIEW_ID,
+  AlmaSidebarView,
+  setAlmaSidebarViewController,
+} from "./client/alma-sidebar-view";
+import { RemoteBotHandoffFooter, RemoteBotHandoffPill } from "./client/bot-handoff-pill";
 import { ObsidianPrismSettingsScreen } from "./client/settings-screen";
 import {
   PRISM_THINKING_KIND,
@@ -132,12 +136,14 @@ export default function contribute(client: PluginClientContext) {
 
   removers.push(
     client.addSidebarView({
-      id: "alma-compact",
+      id: ALMA_SIDEBAR_VIEW_ID,
       title: messages.message("sidebarViewTitle"),
       description: messages.message("sidebarViewDescription"),
       Component: AlmaSidebarView,
     }),
   );
+
+  setAlmaSidebarViewController(client.sidebarView ?? null);
 
   if (typeof client.addComposerPillItem === "function") {
     removers.push(
@@ -145,6 +151,15 @@ export default function contribute(client: PluginClientContext) {
         id: "remote-personal-bot-handoff",
         title: messages.message("botHandoff_title"),
         Component: RemoteBotHandoffPill,
+      }),
+    );
+  }
+
+  if (typeof client.addChatFooterItem === "function") {
+    removers.push(
+      client.addChatFooterItem({
+        id: "remote-personal-bot-handoff-footer",
+        Component: RemoteBotHandoffFooter,
       }),
     );
   }
@@ -170,6 +185,21 @@ export default function contribute(client: PluginClientContext) {
       },
     }),
   );
+
+  if (client.sidebarView?.toggle) {
+    removers.push(
+      client.addCommandCenterItem({
+        id: "toggle-alma-sidebar",
+        title: messages.message("commandToggleAlmaSidebar"),
+        icon: "PanelLeft",
+        context: "global",
+        keywords: ["alma", "sidebar", "compact", "sessions", "prism"],
+        onSelect() {
+          void client.sidebarView.toggle(ALMA_SIDEBAR_VIEW_ID);
+        },
+      }),
+    );
+  }
 
   let disposed = false;
   setCompactThinkingEnabled(DEFAULT_EFFECTS_SETTINGS.compactThinking);
@@ -210,6 +240,7 @@ export default function contribute(client: PluginClientContext) {
 
   return () => {
     disposed = true;
+    setAlmaSidebarViewController(null);
     unsubTuiToggle();
     unsubHarnessToggle();
     tuiController.dispose();
