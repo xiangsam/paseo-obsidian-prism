@@ -5,7 +5,7 @@ import {
   AlmaSidebarView,
   setAlmaSidebarViewController,
 } from "./client/alma-sidebar-view";
-import { RemoteBotHandoffFooter, RemoteBotHandoffPill } from "./client/bot-handoff-pill";
+import { RemoteBotHandoffPill } from "./client/bot-handoff-pill";
 import { ObsidianPrismSettingsScreen } from "./client/settings-screen";
 import {
   PRISM_THINKING_KIND,
@@ -151,15 +151,6 @@ export default function contribute(client: PluginClientContext) {
         id: "remote-personal-bot-handoff",
         title: messages.message("botHandoff_title"),
         Component: RemoteBotHandoffPill,
-      }),
-    );
-  }
-
-  if (typeof client.addChatFooterItem === "function") {
-    removers.push(
-      client.addChatFooterItem({
-        id: "remote-personal-bot-handoff-footer",
-        Component: RemoteBotHandoffFooter,
       }),
     );
   }

@@ -155,9 +155,6 @@ export const messages = defineTranslations({
       botHandoff_syncedToast: "Handed back to Vesper — syncing progress",
       botHandoff_releasedToast: "Released back to direct chat",
       botHandoff_failedToast: "Failed to update Bot handoff",
-      botHandoff_footerManaged: "Managed by Vesper · auto-reporting updates",
-      botHandoff_footerTakeOver: "Take over",
-      botHandoff_footerOpen: "Open Vesper",
     },
     "zh-CN": {
       themeObsidianPrism: "Obsidian Prism · 黑曜棱镜",
@@ -311,9 +308,6 @@ export const messages = defineTranslations({
       botHandoff_syncedToast: "已交还给 Vesper 同步进度",
       botHandoff_releasedToast: "已取消托管，切回你直接对话",
       botHandoff_failedToast: "托管状态切换失败",
-      botHandoff_footerManaged: "由 Vesper 托管监控中 · 完成后将自动汇报",
-      botHandoff_footerTakeOver: "接管会话",
-      botHandoff_footerOpen: "打开 Vesper",
     },
   },
 });
