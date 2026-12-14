@@ -725,6 +725,19 @@ html[data-obsidian-prism][data-op-composer="on"] [data-testid="user-message"] > 
     0 6px 20px -12px var(--op-pill-shadow) !important;
 }
 
+/* Native collapsed user-message preview: Paseo's EdgeFade paints an opaque surface3 SVG gradient
+   over the bottom of the bubble, which clashes with translucent smoked-glass bubbles as a bright
+   rectangular halo. Hide the opaque SVG fade and fade the clipped preview container via true CSS
+   alpha mask-image so text dissolves seamlessly into the glass surface across all themes. */
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="user-message"] > div > div:not([role="button"]):not([data-testid="user-message-trailing-row"]) > div:first-child:has(> div:nth-child(2) svg) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 48px), transparent 100%) !important;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 48px), transparent 100%) !important;
+}
+
+html[data-obsidian-prism][data-op-composer="on"] [data-testid="user-message"] > div > div:not([role="button"]):not([data-testid="user-message-trailing-row"]) > div:first-child > div:nth-child(2):has(svg) {
+  opacity: 0 !important;
+}
+
 html[data-obsidian-prism][data-op-composer="on"] [data-pb-assistant-bubble="1"] {
   background-color: var(--op-bubble-asst-bg) !important;
   background-image: linear-gradient(180deg, var(--op-sheen-top) 0%, transparent 48%) !important;
