@@ -243,15 +243,16 @@ function compareStrings(a: string, b: string): number {
 }
 
 /**
- * Orders agents by workspace first (stable group order), then most recently updated first.
- * Keeping the group order independent of updatedAt means concurrent streaming agents in
- * different workspaces don't reshuffle the grouped projection on every activity tick.
+ * Orders agents by workspace first (stable group order), then newest created first.
+ * Avoiding updatedAt here prevents concurrent streaming agents in the same workspace
+ * from flickering the workspace row's primary harness icon or reshuffling on every tick.
  */
 function compareAgentsByWorkspaceThenRecency(a: PluginAgentSnapshot, b: PluginAgentSnapshot): number {
   return (
     compareStrings(a.hostId, b.hostId) ||
     compareStrings(a.workspaceId, b.workspaceId) ||
-    compareStrings(b.updatedAt, a.updatedAt)
+    compareStrings(b.createdAt, a.createdAt) ||
+    compareStrings(a.id, b.id)
   );
 }
 
@@ -288,10 +289,34 @@ function agentActivityMs(agent: PluginAgentSnapshot): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function compareAgentRecency(a: PluginAgentSnapshot, b: PluginAgentSnapshot): number {
-  const diff = agentActivityMs(b) - agentActivityMs(a);
+function isAgentWorking(agent: PluginAgentSnapshot): boolean {
+  return !isAgentNeedsYou(agent) && (isAgentRunning(agent) || isAgentWaiting(agent));
+}
+
+function getLatchedAgentOrderMs(
+  agent: PluginAgentSnapshot,
+  workingAnchors: Map<string, number>,
+): number {
+  const key = `${agent.hostId}:${agent.id}`;
+  if (isAgentWorking(agent)) {
+    const latched = workingAnchors.get(key);
+    if (latched !== undefined) return latched;
+    const seeded = agentActivityMs(agent);
+    workingAnchors.set(key, seeded);
+    return seeded;
+  }
+  return agentActivityMs(agent);
+}
+
+function compareAgentsWithWorkingLatch(
+  a: PluginAgentSnapshot,
+  b: PluginAgentSnapshot,
+  workingAnchors: Map<string, number>,
+): number {
+  const diff =
+    getLatchedAgentOrderMs(b, workingAnchors) - getLatchedAgentOrderMs(a, workingAnchors);
   if (diff !== 0) return diff;
-  return compareStrings(a.title || a.id, b.title || b.id);
+  return compareStrings(b.createdAt, a.createdAt) || compareStrings(a.id, b.id);
 }
 
 function isAgentNeedsYou(agent: PluginAgentSnapshot): boolean {
@@ -1669,6 +1694,10 @@ export function AlmaSidebarView({
     groupBy: (ws) => classifyWorkspaceSection(ws, todayCutoffMs),
   });
 
+  // Freeze each running/waiting agent's sort timestamp while it stays in the Working section
+  // so concurrent streaming sessions never leapfrog each other on every token/tool activity tick.
+  const workingOrderAnchorsRef = useRef<Map<string, number>>(new Map());
+
   const agentSectionGroups = useAgents({
     where: (a) => {
       if (viewMode !== "sessions" || isDelegatedSubagent(a)) return false;
@@ -1677,9 +1706,36 @@ export function AlmaSidebarView({
       if (selectedProjectKey && projectKey !== selectedProjectKey) return false;
       return true;
     },
-    orderBy: compareAgentRecency,
-    groupBy: (a) => classifyAgentSection(a, todayCutoffMs),
+    orderBy: (a, b) => compareAgentsWithWorkingLatch(a, b, workingOrderAnchorsRef.current),
+    groupBy: (a) => {
+      const section = classifyAgentSection(a, todayCutoffMs);
+      const key = `${a.hostId}:${a.id}`;
+      if (section === "working") {
+        if (!workingOrderAnchorsRef.current.has(key)) {
+          workingOrderAnchorsRef.current.set(key, agentActivityMs(a));
+        }
+      } else {
+        workingOrderAnchorsRef.current.delete(key);
+      }
+      return section;
+    },
   });
+
+  useEffect(() => {
+    if (viewMode !== "sessions" || selectedProjectKey) return;
+    const activeWorking = new Set<string>();
+    const workingGroup = agentSectionGroups.find((g) => g.key === "working");
+    if (workingGroup) {
+      for (const ref of workingGroup.items) {
+        activeWorking.add(`${ref.hostId}:${ref.id}`);
+      }
+    }
+    for (const key of workingOrderAnchorsRef.current.keys()) {
+      if (!activeWorking.has(key)) {
+        workingOrderAnchorsRef.current.delete(key);
+      }
+    }
+  }, [agentSectionGroups, selectedProjectKey, viewMode]);
 
   type SectionRowEntry =
     | { kind: "agent"; key: string; ref: AgentRef }
