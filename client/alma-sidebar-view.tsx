@@ -16,6 +16,14 @@ import {
 import { Icon, ProjectIcon, ProviderIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Platform, Pressable, Text, View } from "react-native";
+import {
+  AlmaSidebarStabilityTracker,
+  compareStrings,
+  isAgentNeedsYou,
+  startOfTodayMs,
+  type MinimalStorage,
+  type SectionKey,
+} from "./alma-sidebar-stability";
 import { normalizeHarnessProvider } from "./sidebar-harness-icons";
 import { messages } from "./translations";
 import { syncPrismWebTheme } from "./web";
@@ -23,7 +31,6 @@ import { syncPrismWebTheme } from "./web";
 type TranslateFn = (key: keyof typeof messages.resources.en) => string;
 type SidebarTheme = PluginSidebarViewProps["theme"];
 
-type SectionKey = "needs_you" | "working" | "today" | "earlier";
 type AlmaViewMode = "sessions" | "workspaces";
 
 const ALMA_VIEW_MODE_STORAGE_KEY = "op:alma-view-mode";
@@ -90,11 +97,6 @@ function getAlmaFontScale(theme: SidebarTheme): number {
 
 function scaleFont(px: number, scale: number): number {
   return scale === 1 ? px : Math.round(px * scale * 2) / 2;
-}
-
-interface MinimalStorage {
-  getItem?(key: string): string | null;
-  setItem?(key: string, value: string): void;
 }
 
 function getWebStorage(): MinimalStorage | null {
@@ -222,26 +224,6 @@ function harnessIconColor(provider: string, dark: boolean, fallback: string): st
   return table[key] ?? fallback;
 }
 
-function workspaceActivityMs(ws: PluginWorkspaceSnapshot): number {
-  const raw = ws.lastPromptAt || ws.statusEnteredAt || ws.createdAt;
-  if (!raw) return 0;
-  const parsed = Date.parse(raw);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function compareWorkspaceRecency(
-  a: PluginWorkspaceSnapshot,
-  b: PluginWorkspaceSnapshot,
-): number {
-  const diff = workspaceActivityMs(b) - workspaceActivityMs(a);
-  if (diff !== 0) return diff;
-  return (a.title || a.name).localeCompare(b.title || b.name);
-}
-
-function compareStrings(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 /**
  * Orders agents by workspace first (stable group order), then newest created first.
  * Avoiding updatedAt here prevents concurrent streaming agents in the same workspace
@@ -282,70 +264,6 @@ function isDelegatedSubagent(agent: PluginAgentSnapshot): boolean {
   return false;
 }
 
-function agentActivityMs(agent: PluginAgentSnapshot): number {
-  const raw = agent.lastActivityAt || agent.updatedAt || agent.createdAt;
-  if (!raw) return 0;
-  const parsed = Date.parse(raw);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function isAgentWorking(agent: PluginAgentSnapshot): boolean {
-  return !isAgentNeedsYou(agent) && (isAgentRunning(agent) || isAgentWaiting(agent));
-}
-
-function getLatchedAgentOrderMs(
-  agent: PluginAgentSnapshot,
-  workingAnchors: Map<string, number>,
-): number {
-  const key = `${agent.hostId}:${agent.id}`;
-  if (isAgentWorking(agent)) {
-    const latched = workingAnchors.get(key);
-    if (latched !== undefined) return latched;
-    const seeded = agentActivityMs(agent);
-    workingAnchors.set(key, seeded);
-    return seeded;
-  }
-  return agentActivityMs(agent);
-}
-
-function compareAgentsWithWorkingLatch(
-  a: PluginAgentSnapshot,
-  b: PluginAgentSnapshot,
-  workingAnchors: Map<string, number>,
-): number {
-  const diff =
-    getLatchedAgentOrderMs(b, workingAnchors) - getLatchedAgentOrderMs(a, workingAnchors);
-  if (diff !== 0) return diff;
-  return compareStrings(b.createdAt, a.createdAt) || compareStrings(a.id, b.id);
-}
-
-function isAgentNeedsYou(agent: PluginAgentSnapshot): boolean {
-  return (
-    agent.status === "error" ||
-    (agent.requiresAttention &&
-      (agent.attentionReason === "permission" || agent.attentionReason === "error"))
-  );
-}
-
-function isAgentRunning(agent: PluginAgentSnapshot): boolean {
-  return agent.status === "running" || agent.status === "initializing";
-}
-
-function isAgentWaiting(agent: PluginAgentSnapshot): boolean {
-  return !isAgentRunning(agent) && !isAgentNeedsYou(agent) && (agent.backgroundWork?.count ?? 0) > 0;
-}
-
-function classifyAgentSection(
-  agent: PluginAgentSnapshot,
-  todayCutoffMs: number,
-): SectionKey {
-  if (isAgentNeedsYou(agent)) return "needs_you";
-  if (isAgentRunning(agent) || isAgentWaiting(agent)) return "working";
-  const ts = agentActivityMs(agent);
-  if (ts >= todayCutoffMs) return "today";
-  return "earlier";
-}
-
 const RAW_SLASH_TITLE_RE = /^\/(?:model|compact|clear|status|help|config|cost|doctor|resume|exit)\b/i;
 
 function resolveAgentDisplayTitle(
@@ -365,29 +283,6 @@ function resolveAgentDisplayTitle(
 
 function selectWorkspaceTitle(ws: PluginWorkspaceSnapshot): string {
   return (ws.title || ws.name || "").trim();
-}
-
-function startOfTodayMs(nowMs: number): number {
-  const d = new Date(nowMs);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-}
-
-function classifyWorkspaceSection(
-  ws: PluginWorkspaceSnapshot,
-  todayCutoffMs: number,
-): SectionKey {
-  // Only workspaces genuinely blocked on user approval/input or errored belong in "Needs you".
-  // Unread finished workspaces (indicator === "attention") stay in Today / Earlier with a quiet unread dot.
-  if (ws.indicator === "needs_input" || ws.indicator === "failed") {
-    return "needs_you";
-  }
-  if (ws.indicator === "running" || ws.indicator === "waiting") {
-    return "working";
-  }
-  const ts = workspaceActivityMs(ws);
-  if (ts >= todayCutoffMs) return "today";
-  return "earlier";
 }
 
 function formatCompactTime(tsMs: number, nowMs: number): string {
@@ -805,6 +700,8 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
   isActive,
   section,
   nowMs,
+  todayCutoffMs,
+  stability,
   dark,
   theme,
   t,
@@ -815,6 +712,8 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
   isActive: boolean;
   section: SectionKey;
   nowMs: number;
+  todayCutoffMs: number;
+  stability: AlmaSidebarStabilityTracker;
   dark: boolean;
   theme: SidebarTheme;
   t: TranslateFn;
@@ -853,7 +752,8 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
 
   if (!agent) return null;
 
-  const tsMs = agentActivityMs(agent);
+  const resolved = stability.observeAgent(agent, todayCutoffMs);
+  const tsMs = resolved.effectiveActivityMs;
   const relTime = formatCompactTime(tsMs, nowMs);
 
   const isFailedRow =
@@ -862,8 +762,8 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
   const isNeedsInputRow =
     !isFailedRow && agent.requiresAttention && agent.attentionReason === "permission";
   const isNeedsRow = isFailedRow || isNeedsInputRow;
-  const isRunningRow = !isNeedsRow && isAgentRunning(agent);
-  const isWaitingRow = !isNeedsRow && !isRunningRow && isAgentWaiting(agent);
+  const isRunningRow = !isNeedsRow && resolved.isRunning;
+  const isWaitingRow = !isNeedsRow && !isRunningRow && resolved.isWaiting;
   const isUnreadFinished =
     !isNeedsRow &&
     !isRunningRow &&
@@ -871,6 +771,8 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
     agent.requiresAttention &&
     agent.attentionReason === "finished";
   const fontScale = getAlmaFontScale(theme);
+  const rowHeight = Math.max(30, Math.round(scaleFont(30, fontScale)));
+  const titleLineHeight = Math.round(scaleFont(16, fontScale));
 
   const alertColor = isFailedRow ? theme.colors.statusDanger : theme.colors.statusWarning;
   const statusText = isFailedRow
@@ -907,7 +809,8 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
           flexDirection: "row",
           alignItems: "center",
           gap: 7.5,
-          minHeight: 30,
+          height: rowHeight,
+          minHeight: rowHeight,
           paddingHorizontal: 8,
           paddingVertical: 4,
           borderRadius: 8,
@@ -970,6 +873,7 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
                 ? withAlpha(theme.colors.foreground, 0.82)
                 : theme.colors.foreground,
             fontSize: scaleFont(12.5, fontScale),
+            lineHeight: titleLineHeight,
             fontWeight: isActive || isRunningRow || isWaitingRow ? "500" : "400",
           }}
         >
@@ -988,9 +892,10 @@ const AlmaAgentRow = memo(function AlmaAgentRow({
             style={({ pressed }) => ({
               flexDirection: "row",
               alignItems: "center",
+              justifyContent: "center",
+              height: 20,
               gap: 3,
               paddingHorizontal: confirmArchive ? 5 : 4,
-              paddingVertical: 3,
               borderRadius: 5,
               backgroundColor: confirmArchive
                 ? withAlpha(theme.colors.statusDanger, archiveHovered ? 0.24 : 0.16)
@@ -1140,6 +1045,8 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   isActive,
   section,
   nowMs,
+  todayCutoffMs,
+  stability,
   dark,
   theme,
   t,
@@ -1152,6 +1059,8 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   isActive: boolean;
   section: SectionKey;
   nowMs: number;
+  todayCutoffMs: number;
+  stability: AlmaSidebarStabilityTracker;
   dark: boolean;
   theme: SidebarTheme;
   t: TranslateFn;
@@ -1188,7 +1097,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   if (!ws) return null;
 
   const title = (ws.title || ws.name || ws.id).trim();
-  const tsMs = workspaceActivityMs(ws);
+  const tsMs = stability.observeWorkspace(ws, todayCutoffMs).effectiveActivityMs;
   const relTime = formatCompactTime(tsMs, nowMs);
 
   const isRunningRow = ws.indicator === "running";
@@ -1196,6 +1105,8 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
   const isNeedsRow = ws.indicator === "needs_input" || ws.indicator === "failed";
   const isUnreadFinished = ws.indicator === "attention";
   const fontScale = getAlmaFontScale(theme);
+  const rowHeight = Math.max(30, Math.round(scaleFont(30, fontScale)));
+  const titleLineHeight = Math.round(scaleFont(16, fontScale));
 
   const alertColor =
     ws.indicator === "failed" ? theme.colors.statusDanger : theme.colors.statusWarning;
@@ -1231,7 +1142,8 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
         flexDirection: "row",
         alignItems: "center",
         gap: 7.5,
-        minHeight: 30,
+        height: rowHeight,
+        minHeight: rowHeight,
         paddingHorizontal: 8,
         paddingVertical: 4,
         borderRadius: 8,
@@ -1303,6 +1215,7 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
               ? withAlpha(theme.colors.foreground, 0.82)
               : theme.colors.foreground,
           fontSize: scaleFont(12.5, fontScale),
+          lineHeight: titleLineHeight,
           fontWeight: isActive || isRunningRow || isWaitingRow ? "500" : "400",
         }}
       >
@@ -1321,9 +1234,10 @@ const AlmaWorkspaceRow = memo(function AlmaWorkspaceRow({
           style={({ pressed }) => ({
             flexDirection: "row",
             alignItems: "center",
+            justifyContent: "center",
+            height: 20,
             gap: 3,
             paddingHorizontal: confirmArchive ? 5 : 4,
-            paddingVertical: 3,
             borderRadius: 5,
             backgroundColor: confirmArchive
               ? withAlpha(theme.colors.statusDanger, archiveHovered ? 0.24 : 0.16)
@@ -1502,6 +1416,12 @@ export function AlmaSidebarView({
 
   const todayCutoffMs = useMemo(() => startOfTodayMs(nowMs), [nowMs]);
 
+  const stabilityRef = useRef<AlmaSidebarStabilityTracker | null>(null);
+  if (!stabilityRef.current) {
+    stabilityRef.current = new AlmaSidebarStabilityTracker({ storage: getWebStorage() });
+  }
+  const stability = stabilityRef.current;
+
   const hostLabelById = useMemo(() => {
     const map = new Map<string, string>();
     for (const h of hosts) {
@@ -1513,7 +1433,7 @@ export function AlmaSidebarView({
   // Project groups for the Alma-style 2-column filter grid
   const projectGroups = useWorkspaces({
     where: (ws) => !ws.background && !ws.archivingAt,
-    orderBy: compareWorkspaceRecency,
+    orderBy: (a, b) => stability.compareWorkspaces(a, b, todayCutoffMs),
     groupBy: (ws) => ({
       key: `${ws.hostId}:${ws.projectId}`,
       title: ws.projectDisplayName,
@@ -1577,7 +1497,7 @@ export function AlmaSidebarView({
       viewMode === "sessions" &&
       !isDelegatedSubagent(a) &&
       !isAgentNeedsYou(a) &&
-      isAgentRunning(a) &&
+      stability.observeAgent(a, todayCutoffMs).isRunning &&
       workspaceToProjectKey.has(agentWorkspaceKey(a)),
     groupBy: (a) => workspaceToProjectKey.get(agentWorkspaceKey(a)) ?? "",
   });
@@ -1690,13 +1610,9 @@ export function AlmaSidebarView({
       }
       return true;
     },
-    orderBy: compareWorkspaceRecency,
-    groupBy: (ws) => classifyWorkspaceSection(ws, todayCutoffMs),
+    orderBy: (a, b) => stability.compareWorkspaces(a, b, todayCutoffMs),
+    groupBy: (ws) => stability.observeWorkspace(ws, todayCutoffMs).section,
   });
-
-  // Freeze each running/waiting agent's sort timestamp while it stays in the Working section
-  // so concurrent streaming sessions never leapfrog each other on every token/tool activity tick.
-  const workingOrderAnchorsRef = useRef<Map<string, number>>(new Map());
 
   const agentSectionGroups = useAgents({
     where: (a) => {
@@ -1706,36 +1622,37 @@ export function AlmaSidebarView({
       if (selectedProjectKey && projectKey !== selectedProjectKey) return false;
       return true;
     },
-    orderBy: (a, b) => compareAgentsWithWorkingLatch(a, b, workingOrderAnchorsRef.current),
-    groupBy: (a) => {
-      const section = classifyAgentSection(a, todayCutoffMs);
-      const key = `${a.hostId}:${a.id}`;
-      if (section === "working") {
-        if (!workingOrderAnchorsRef.current.has(key)) {
-          workingOrderAnchorsRef.current.set(key, agentActivityMs(a));
-        }
-      } else {
-        workingOrderAnchorsRef.current.delete(key);
-      }
-      return section;
-    },
+    orderBy: (a, b) => stability.compareAgents(a, b, todayCutoffMs),
+    groupBy: (a) => stability.observeAgent(a, todayCutoffMs).section,
   });
 
   useEffect(() => {
-    if (viewMode !== "sessions" || selectedProjectKey) return;
-    const activeWorking = new Set<string>();
-    const workingGroup = agentSectionGroups.find((g) => g.key === "working");
-    if (workingGroup) {
-      for (const ref of workingGroup.items) {
-        activeWorking.add(`${ref.hostId}:${ref.id}`);
+    const activeWorkspaceKeys = new Set<string>();
+    const syncedWorkspaceHosts = new Set<string>();
+    for (const g of projectGroups) {
+      for (const wsRef of g.items) {
+        activeWorkspaceKeys.add(`${wsRef.hostId}:${wsRef.id}`);
+        syncedWorkspaceHosts.add(wsRef.hostId);
       }
     }
-    for (const key of workingOrderAnchorsRef.current.keys()) {
-      if (!activeWorking.has(key)) {
-        workingOrderAnchorsRef.current.delete(key);
+    if (syncedWorkspaceHosts.size > 0) {
+      stability.pruneWorkspaces(activeWorkspaceKeys, syncedWorkspaceHosts);
+    }
+
+    const activeAgentKeys = new Set<string>();
+    const syncedAgentHosts = new Set<string>();
+    for (const g of agentGroups) {
+      for (const agRef of g.items) {
+        activeAgentKeys.add(`${agRef.hostId}:${agRef.id}`);
+        syncedAgentHosts.add(agRef.hostId);
       }
     }
-  }, [agentSectionGroups, selectedProjectKey, viewMode]);
+    if (syncedAgentHosts.size > 0) {
+      stability.pruneAgents(activeAgentKeys, syncedAgentHosts);
+    }
+
+    stability.flushPersistence();
+  }, [agentGroups, agentSectionGroups, projectGroups, sectionGroups, stability]);
 
   type SectionRowEntry =
     | { kind: "agent"; key: string; ref: AgentRef }
@@ -2215,6 +2132,8 @@ export function AlmaSidebarView({
                           isActive={isActive}
                           section={key}
                           nowMs={nowMs}
+                          todayCutoffMs={todayCutoffMs}
+                          stability={stability}
                           dark={dark}
                           theme={theme}
                           t={t}
@@ -2237,6 +2156,8 @@ export function AlmaSidebarView({
                         isActive={isActive}
                         section={key}
                         nowMs={nowMs}
+                        todayCutoffMs={todayCutoffMs}
+                        stability={stability}
                         dark={dark}
                         theme={theme}
                         t={t}
