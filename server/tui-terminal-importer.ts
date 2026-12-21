@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { access, open, readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { sendLocalDaemonRequest } from "./local-daemon-ws";
 import {
   extractProviderFamily,
   mapWithConcurrency,
@@ -436,53 +436,14 @@ class DaemonSemanticImportError extends Error {
   }
 }
 
-async function resolveLocalDaemonWsTarget(): Promise<{ url: string; token: string } | null> {
-  if (typeof WebSocket !== "function") return null;
-  const paseoHome = process.env.PASEO_HOME?.trim() || path.join(os.homedir(), ".paseo");
-  let listen = "127.0.0.1:6767";
-  try {
-    const raw = await readFile(path.join(paseoHome, "config.json"), "utf8");
-    const parsed = JSON.parse(raw) as { daemon?: { listen?: unknown } };
-    if (typeof parsed?.daemon?.listen === "string" && parsed.daemon.listen.trim()) {
-      listen = parsed.daemon.listen.trim();
-    }
-  } catch {
-    // Use default listen address
-  }
-
-  // Unix domain sockets cannot be dialed via Node's WHATWG WebSocket; let CLI fallback handle them.
-  if (listen.startsWith("/") || listen.startsWith("unix:") || listen.startsWith("ws+unix:")) {
-    return null;
-  }
-
-  const normalizedListen = listen
-    .replace(/^https?:\/\//i, "")
-    .replace(/^wss?:\/\//i, "")
-    .replace(/\/.*$/, "");
-
-  const hostPort = normalizedListen.startsWith(":")
-    ? `127.0.0.1${normalizedListen}`
-    : normalizedListen
-        .replace(/^0\.0\.0\.0:/, "127.0.0.1:")
-        .replace(/^\[::\]:/, "[::1]:");
-
-  let token = "";
-  try {
-    token = (await readFile(path.join(paseoHome, "local-credential"), "utf8")).trim();
-  } catch {
-    // Unauthenticated local daemon or password-only setup
-  }
-
-  return { url: `ws://${hostPort}/ws`, token };
-}
-
 /**
- * Send `import_agent_request` directly to the local Paseo daemon with an explicit
- * `workspaceId` so importing a session in a shared-cwd workspace always attaches to the
- * exact workspace where the terminal lives (the `paseo agent import` CLI currently lacks
- * a `--workspace` flag and otherwise defaults to the oldest workspace sharing that cwd).
+ * Send a session request directly to the local Paseo daemon (preferring Paseo v0.22+
+ * private owner IPC, falling back to loopback TCP) so importing a session in a
+ * shared-cwd workspace always attaches to the exact workspace where the terminal lives
+ * (the `paseo agent import` CLI currently lacks a `--workspace` flag and otherwise
+ * defaults to the oldest workspace sharing that cwd).
  *
- * Returns `null` when local WS transport/auth is unavailable so callers can fall back to CLI.
+ * Returns `null` when local daemon transport/auth is unavailable so callers can fall back to CLI.
  * Throws `DaemonSemanticImportError` when the daemon explicitly rejects the import request.
  */
 async function sendLocalDaemonSessionRequest<T>(input: {
@@ -495,98 +456,11 @@ async function sendLocalDaemonSessionRequest<T>(input: {
     requestId: string,
   ) => { done: true; value: T } | { done: true; error: Error } | null;
 }): Promise<T | null> {
-  const target = await resolveLocalDaemonWsTarget();
-  if (!target) return null;
-
-  const requestId = `req_${randomUUID()}`;
-  const clientId = `${input.clientIdPrefix}-${randomUUID().slice(0, 8)}`;
-
-  return await new Promise<T | null>((resolve, reject) => {
-    let ws: WebSocket;
-    try {
-      ws = new WebSocket(target.url);
-    } catch {
-      resolve(null);
-      return;
-    }
-
-    let settled = false;
-    let sentRequest = false;
-    const finish = (err: Error | null, val: T | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        ws.close();
-      } catch {
-        // Ignore close errors
-      }
-      if (err) reject(err);
-      else resolve(val);
-    };
-
-    const timer = setTimeout(() => {
-      if (sentRequest) {
-        finish(new DaemonSemanticImportError("Timed out waiting for local daemon response."), null);
-      } else {
-        finish(null, null);
-      }
-    }, input.timeoutMs ?? 25_000);
-
-    ws.addEventListener("open", () => {
-      try {
-        ws.send(
-          JSON.stringify({
-            type: "hello",
-            clientId,
-            clientType: "cli",
-            protocolVersion: 1,
-            ...(target.token ? { auth: { kind: "localCredential", token: target.token } } : {}),
-          }),
-        );
-      } catch {
-        finish(null, null);
-      }
-    });
-
-    ws.addEventListener("message", (ev) => {
-      let data: Record<string, unknown>;
-      try {
-        data = JSON.parse(String(ev.data)) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-
-      if (data.type === "hello.rejected") {
-        finish(null, null);
-        return;
-      }
-
-      if (data.type !== "session" || !data.message || typeof data.message !== "object") {
-        return;
-      }
-
-      const msg = data.message as Record<string, unknown>;
-      const payload =
-        msg.payload && typeof msg.payload === "object"
-          ? (msg.payload as Record<string, unknown>)
-          : null;
-
-      if (!sentRequest && msg.type === "status" && payload?.status === "server_info") {
-        sentRequest = true;
-        try {
-          ws.send(
-            JSON.stringify({
-              type: "session",
-              message: input.buildMessage(requestId),
-            }),
-          );
-        } catch {
-          finish(null, null);
-        }
-        return;
-      }
-
+  return await sendLocalDaemonRequest<T>({
+    clientIdPrefix: input.clientIdPrefix,
+    timeoutMs: input.timeoutMs ?? 25_000,
+    buildMessage: input.buildMessage,
+    matchResponse: (msg, payload, requestId) => {
       if (
         msg.type === "rpc_error" &&
         (msg.requestId === requestId || payload?.requestId === requestId)
@@ -599,19 +473,12 @@ async function sendLocalDaemonSessionRequest<T>(input: {
               : typeof msg.message === "string"
                 ? msg.message
                 : "Daemon RPC error.";
-        finish(new DaemonSemanticImportError(errMsg), null);
-        return;
+        return { done: true, error: new DaemonSemanticImportError(errMsg) };
       }
-
-      const matched = input.matchResponse(msg, payload, requestId);
-      if (matched) {
-        if ("error" in matched) finish(matched.error, null);
-        else finish(null, matched.value);
-      }
-    });
-
-    ws.addEventListener("error", () => finish(null, null));
-    ws.addEventListener("close", () => finish(null, null));
+      return input.matchResponse(msg, payload, requestId);
+    },
+    onTimeoutAfterSend: () =>
+      new DaemonSemanticImportError("Timed out waiting for local daemon response."),
   });
 }
 
@@ -952,106 +819,18 @@ async function importSessionViaLocalDaemonWs(input: {
   cwd: string;
   workspaceId?: string;
 }): Promise<{ agentId: string; workspaceId?: string } | null> {
-  const target = await resolveLocalDaemonWsTarget();
-  if (!target) return null;
-
-  const requestId = `req_${randomUUID()}`;
-  const clientId = `plugin-tui-import-${randomUUID().slice(0, 8)}`;
-
-  return await new Promise<{ agentId: string; workspaceId?: string } | null>((resolve, reject) => {
-    let ws: WebSocket;
-    try {
-      ws = new WebSocket(target.url);
-    } catch {
-      resolve(null);
-      return;
-    }
-
-    let settled = false;
-    let sentImport = false;
-    const finish = (err: Error | null, val: { agentId: string; workspaceId?: string } | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        ws.close();
-      } catch {
-        // Ignore close errors
-      }
-      if (err) reject(err);
-      else resolve(val);
-    };
-
-    const timer = setTimeout(() => {
-      if (sentImport) {
-        finish(new DaemonSemanticImportError("Timed out waiting for daemon import response."), null);
-      } else {
-        finish(null, null);
-      }
-    }, 25_000);
-
-    ws.addEventListener("open", () => {
-      try {
-        ws.send(
-          JSON.stringify({
-            type: "hello",
-            clientId,
-            clientType: "cli",
-            protocolVersion: 1,
-            ...(target.token ? { auth: { kind: "localCredential", token: target.token } } : {}),
-          }),
-        );
-      } catch {
-        finish(null, null);
-      }
-    });
-
-    ws.addEventListener("message", (ev) => {
-      let data: Record<string, unknown>;
-      try {
-        data = JSON.parse(String(ev.data)) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-
-      if (data.type === "hello.rejected") {
-        // Auth mismatch (e.g. password-protected daemon): let CLI fallback handle it.
-        finish(null, null);
-        return;
-      }
-
-      if (data.type !== "session" || !data.message || typeof data.message !== "object") {
-        return;
-      }
-
-      const msg = data.message as Record<string, unknown>;
-      const payload =
-        msg.payload && typeof msg.payload === "object"
-          ? (msg.payload as Record<string, unknown>)
-          : null;
-
-      if (!sentImport && msg.type === "status" && payload?.status === "server_info") {
-        sentImport = true;
-        try {
-          ws.send(
-            JSON.stringify({
-              type: "session",
-              message: {
-                type: "import_agent_request",
-                requestId,
-                providerId: input.provider,
-                providerHandleId: input.sessionId,
-                cwd: input.cwd,
-                ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
-              },
-            }),
-          );
-        } catch {
-          finish(null, null);
-        }
-        return;
-      }
-
+  return await sendLocalDaemonSessionRequest<{ agentId: string; workspaceId?: string }>({
+    clientIdPrefix: "plugin-tui-import",
+    timeoutMs: 25_000,
+    buildMessage: (requestId) => ({
+      type: "import_agent_request",
+      requestId,
+      providerId: input.provider,
+      providerHandleId: input.sessionId,
+      cwd: input.cwd,
+      ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    }),
+    matchResponse: (msg, payload, requestId) => {
       if (msg.type === "status" && payload?.requestId === requestId) {
         if (payload.status === "agent_resumed") {
           const agent =
@@ -1061,40 +840,26 @@ async function importSessionViaLocalDaemonWs(input: {
           const agentId = typeof agent?.id === "string" ? agent.id : "";
           const agentWs = typeof agent?.workspaceId === "string" ? agent.workspaceId : undefined;
           if (agentId) {
-            finish(null, { agentId, ...(agentWs ? { workspaceId: agentWs } : {}) });
-          } else {
-            finish(null, null);
+            return {
+              done: true,
+              value: { agentId, ...(agentWs ? { workspaceId: agentWs } : {}) },
+            };
           }
-          return;
+          return {
+            done: true,
+            error: new DaemonSemanticImportError("Daemon returned empty agent ID."),
+          };
         }
         if (payload.status === "agent_create_failed") {
           const errMsg =
             typeof payload.error === "string" && payload.error
               ? payload.error
               : "Daemon rejected agent import.";
-          finish(new DaemonSemanticImportError(errMsg), null);
-          return;
+          return { done: true, error: new DaemonSemanticImportError(errMsg) };
         }
       }
-
-      if (msg.type === "rpc_error" && msg.requestId === requestId) {
-        const errMsg =
-          typeof msg.error === "string"
-            ? msg.error
-            : typeof msg.message === "string"
-              ? msg.message
-              : "Daemon RPC error during agent import.";
-        finish(new DaemonSemanticImportError(errMsg), null);
-      }
-    });
-
-    ws.addEventListener("error", () => {
-      finish(null, null);
-    });
-
-    ws.addEventListener("close", () => {
-      finish(null, null);
-    });
+      return null;
+    },
   });
 }
 
